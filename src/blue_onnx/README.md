@@ -256,3 +256,27 @@ samples, sr = tts.synthesize("Hello there.", lang="en")
 ```
 
 Bundles without the section load exactly as before.
+
+## New-language add-on
+
+A bundle can carry an add-on for more languages: three extra files next to its graphs,
+`new_langs.json`, `text_encoder_new.onnx` and `duration_predictor_new.onnx`. Nothing else in
+the bundle changes, and the languages the bundle already speaks never touch these files.
+
+- **Routing.** A language listed in `new_langs.json` goes to the add-on's text encoder and duration
+  predictor, then through the bundle's own vector estimator, vocoder, voices and sampling loop.
+  Any other language runs as it does without the add-on. Without the files nothing changes.
+- **Text.** The add-on's `"chars"` front end reads characters: the text is lower-cased, NFC-normalized,
+  its spaces collapsed, and a `.` is added unless it ends in `.`, `!` or `?`. There is no G2P and no
+  text normalizer (`normalize_text` and `text_is_phonemes` have no effect), so digits and symbols are
+  read as written; a character outside the add-on's alphabet is not spoken (a warning names it).
+- **Chunks.** Long text is cut as usual, at `max_chunk_chars` characters per chunk (per language in
+  `new_langs.json`).
+- **Batches.** One `batch()` call holds add-on languages or the bundle's own languages, not both.
+- **ONNX only**, like release bundles.
+
+```python
+tts = BlueTTS(onnx_dir="bluev3_onnx/onnx", style_json="voices/noa.json")
+print(sorted(tts.tts.new_langs.langs) if tts.tts.new_langs else "no add-on")
+samples, sr = tts.synthesize("Bonjour, comment allez-vous aujourd'hui ?", lang="fr")
+```

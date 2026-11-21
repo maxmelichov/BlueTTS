@@ -586,6 +586,13 @@ class TextToSpeech:
         self._latent_mean, self._latent_std, self._normalizer_scale = (
             latent_stats if latent_stats is not None else (None, None, 1.0)
         )
+        # Optional add-on next to the graphs (``new_langs.json``): extra languages with their own text encoder and
+        # duration predictor. ``None`` (no add-on) leaves every code path below as it was. See new_langs.py.
+        self.new_langs = None
+
+    def _new_lang_tts(self, lang: Union[str, list[str]]) -> Optional["TextToSpeech"]:
+        """The add-on's model when ``lang`` is one of the bundle's add-on languages, else ``None``."""
+        return self.new_langs.tts_for(lang) if self.new_langs is not None else None
 
     def _prepare_vocoder_latent(self, xt: np.ndarray) -> np.ndarray:
         """Feed the vocoder whatever shape its graph declares.
@@ -775,7 +782,14 @@ class TextToSpeech:
         mixed inline-``<lang>`` text. If omitted (``None``), mixed text defaults
         to :data:`DEFAULT_MIXED_PACE_BLEND`, while single-language defaults to 0.
         With a release bundle it defaults to 0 everywhere: the model's own durations.
+
+        A language of the bundle's new-language add-on is read as characters by the add-on's own text encoder
+        and duration predictor (no G2P, no normalizer), then synthesized by the same vector estimator and vocoder.
         """
+        new = self._new_lang_tts(lang)
+        if new is not None:
+            return new(text, lang, style, total_step, speed, cfg_scale, silence_duration, text_is_phonemes=True,
+                       pace_blend=pace_blend, pace_dpt_ref=pace_dpt_ref, stream=stream)
         self.check_style(style)
         phonemize = not text_is_phonemes
         if normalize_text:
@@ -951,6 +965,10 @@ class TextToSpeech:
         exported with a dynamic batch axis (``exports/export_onnx.py``); older
         batch-1 bundles raise an ONNX Runtime shape error.
         """
+        new = self._new_lang_tts(lang_list)
+        if new is not None:  # add-on languages (all rows, or none): see __call__
+            return new.batch(text_list, lang_list, style, total_step, speed, cfg_scale, pace_blend, pace_dpt_ref,
+                             text_is_phonemes=True)
         self.check_style(style)
         assert len(text_list) == len(lang_list), (
             "`text_list` and `lang_list` must have the same length."
@@ -1193,11 +1211,15 @@ def load_text_to_speech(
     u_text, u_ref = load_uncond(onnx_dir)
     if u_text is None and "cfg_scale" not in {i.name for i in vector_est_ort.get_inputs()}:
         print("[WARN] no cfg_scale graph input and no uncond.npz — cfg_scale will be ignored.")
-    return TextToSpeech(
+    tts = TextToSpeech(
         cfgs, text_processor, dp_ort, text_enc_ort, vector_est_ort, vocoder_ort,
         g2p=g2p, u_text=u_text, u_ref=u_ref,
         latent_stats=load_latent_stats(onnx_dir),
     )
+    from .new_langs import load_new_langs  # imports this module: only once it is fully defined
+
+    tts.new_langs = load_new_langs(onnx_dir, tts, opts, providers)  # None unless the bundle holds new_langs.json
+    return tts
 
 
 def load_voice_style(voice_style_paths: list[str], verbose: bool = False) -> Style:
