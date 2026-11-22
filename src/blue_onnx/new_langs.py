@@ -52,6 +52,20 @@ def _md5(path: str) -> str:
     return h.hexdigest()
 
 
+_JA_LET = {'A': 'エー', 'B': 'ビー', 'C': 'シー', 'D': 'ディー', 'E': 'イー', 'F': 'エフ', 'G': 'ジー', 'H': 'エイチ', 'I': 'アイ', 'J': 'ジェー', 'K': 'ケー', 'L': 'エル', 'M': 'エム', 'N': 'エヌ', 'O': 'オー', 'P': 'ピー', 'Q': 'キュー', 'R': 'アール', 'S': 'エス', 'T': 'ティー', 'U': 'ユー', 'V': 'ブイ', 'W': 'ダブリュー', 'X': 'エックス', 'Y': 'ワイ', 'Z': 'ゼット'}  # Latin letters by name
+
+
+def _ja_read(w) -> str:
+    """A token's reading, as in training: UniDic ``pron``; a Latin token without one is spelled letter by letter."""
+    p = getattr(w.feature, "pron", None)
+    if p not in (None, "*", ""):
+        return p
+    s = unicodedata.normalize("NFKC", w.surface)
+    if s and s.isascii() and s.isalpha() and (s.isupper() or len(s) <= 2):  # acronyms only
+        return "".join(_JA_LET[c] for c in s.upper())
+    return w.surface
+
+
 class NewLangFront:
     """Text -> ids for the add-on's languages, in place of G2P + :class:`~blue_onnx.UnicodeProcessor`.
 
@@ -112,8 +126,7 @@ class NewLangFront:
             except RuntimeError as e:
                 raise RuntimeError("Japanese: the unidic-lite dictionary could not be loaded; reinstall it: "
                                    "pip install --force-reinstall unidic-lite") from e
-        return "".join(w.feature.pron if getattr(w.feature, "pron", None) not in (None, "*", "") else w.surface
-                       for w in self._ja(t))
+        return "".join(_ja_read(w) for w in self._ja(t))
 
     def clean(self, text: str, lang: str) -> str:
         c = self.chars

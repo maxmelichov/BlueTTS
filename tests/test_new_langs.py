@@ -201,6 +201,8 @@ class TestFront(unittest.TestCase):
             self.skipTest("fugashi not installed (pip install fugashi unidic-lite)")
         t = self.p._normalize("東京に行きます", "ja")
         self.assertEqual(self.p._ja_kana(t), "トーキョーニイキマス")
+        self.assertEqual(self.p._ja_kana("PCとTV"), "ピーシートティーブイ")       # acronyms by letter name
+        self.assertEqual(self.p._ja_kana("iPhone"), "iPhone")                      # other Latin words unchanged
         with mock.patch.object(self.p, "_ja_kana", side_effect=lambda s: "KANA") as k:
             self.p.clean("東京", "ja"); self.p.clean("Merhaba", "tr")
         self.assertEqual(k.call_count, 1)
