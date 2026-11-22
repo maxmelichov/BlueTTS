@@ -1,19 +1,30 @@
-"""New-language add-on: extra languages for a release bundle, as extra files next to its graphs.
+"""New-language add-on: extra languages for a release bundle, as extra files next to it.
 
-A bundle that also holds ``new_langs.json``, ``text_encoder_new.onnx`` and ``duration_predictor_new.onnx`` speaks
-the languages that file lists. Those languages have their own text encoder and duration predictor (same inputs and
-outputs as the bundle's, with a larger character table) and use the bundle's own vector estimator, vocoder, voices
-and sampling loop. Every other language never touches these files: without them, or for a language the file does
-not list, :class:`~blue_onnx.TextToSpeech` runs exactly as before.
+A bundle that also holds ``onnx/new_langs.json``, ``onnx/text_encoder_new.onnx``, ``onnx/duration_predictor_new.onnx``
+and ``frontend/new_langs/`` speaks the languages that file lists. Those languages have their own text encoder and
+duration predictor (same inputs and outputs as the bundle's, with a larger character table) and use the bundle's own
+vector estimator, vocoder, voices and sampling loop. Every other language never touches these files: without them,
+or for a language the file does not list, :class:`~blue_onnx.TextToSpeech` runs exactly as before.
 
-``new_langs.json`` (``format_version`` 1) gives, per language, a ``frontend`` (default ``"chars"``) and the ids of
-its ``<lang>`` / ``</lang>`` tags, and per front end its parameters. The only front end so far is ``"chars"``: no
-G2P and no text normalizer, the model reads characters (:class:`CharProcessor`). A language whose front end this
-version does not know is left out with a warning, so a later bundle can add front ends without breaking this one.
+``new_langs.json`` (``format_version`` 3) gives each language a ``frontend`` and the ids of its ``<lang>`` /
+``</lang>`` tags, and each front end its parameters:
+
+- ``"polyg2p"``: the text goes through the add-on's own polyg2p build (``frontend/new_langs/g2p``, a separate
+  program: the ``polyg2p`` package that reads the bundle's own languages is not used and not replaced), and the IPA
+  gets the base model's ids, as for the bundle's languages.
+- ``"chars"``: no G2P. The add-on's text rules (``frontend/new_langs/newlang_norm.py``: numbers read aloud,
+  punctuation mapped to the marks the model knows) and then one id per character.
+
+A language whose front end this version does not know is left out with a warning, so a later bundle can add front
+ends without breaking this one. :class:`NewLangFront` is the text path; it must give the ids the add-on was
+trained with, so the files it reads are checked against the md5s in ``new_langs.json``.
 """
 
+import hashlib
+import importlib.util
 import json
 import os
+import subprocess
 import sys
 import unicodedata
 from typing import Callable, Optional, Union
@@ -21,62 +32,113 @@ from typing import Callable, Optional, Union
 import numpy as np
 
 from . import TextToSpeech, length_to_mask, load_onnx
+from .ipa_text import normalize_ipa
 
 SPEC_FILE = "new_langs.json"
-FORMAT_VERSION = 1
-FRONTENDS = ("chars",)
+FORMAT_VERSION = 3
+FRONTENDS = ("chars", "polyg2p")
 
 
 def _warn(msg: str) -> None:
     print(f"[WARN] new-language add-on: {msg}", file=sys.stderr)
 
 
-class CharProcessor:
-    """The ``"chars"`` front end: text -> ids, in place of G2P + :class:`~blue_onnx.UnicodeProcessor`.
+def _md5(path: str) -> str:
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
 
-    ``ids = open_ids + [char_to_id.get(c, unknown_id) for c in clean(text)] + close_ids``, where ``clean`` is the
-    rule the add-on was trained with: lower-case, NFC, spaces collapsed, a ``.`` appended unless the text ends in
-    ``.``, ``!`` or ``?``. Punctuation the base model knows keeps the base model's ids; every other character has
-    an id past the base vocabulary.
+
+class NewLangFront:
+    """Text -> ids for the add-on's languages, in place of G2P + :class:`~blue_onnx.UnicodeProcessor`.
+
+    Both routes end as ``open_ids + ids + close_ids`` (the language's tag ids from ``new_langs.json``):
+
+    - ``polyg2p``: IPA from the add-on's G2P program, normalized like the bundle's own languages
+      (:func:`~blue_onnx.ipa_text.normalize_ipa`), each symbol -> its id in the bundle's vocabulary.
+    - ``chars``: ``normalize(text, lang)`` of the add-on's text rules, danda -> ``.``, lower-case, NFKD, format and
+      control characters dropped, spaces collapsed, a ``.`` appended unless the text ends in ``.``, ``!`` or ``?``;
+      each character -> its id in ``char_to_id``. A character outside that table is dropped (a warning names it).
     """
 
     release = False  # read by TextToSpeech: chunks are limited by characters (see NewLangTTS._chunk_fits)
 
-    def __init__(self, spec: dict):
-        fe = spec["frontends"]["chars"]
-        default = spec.get("default_frontend", "chars")
-        self.langs = {code: row for code, row in spec["languages"].items() if row.get("frontend", default) == "chars"}
-        self.char_to_id = {c: int(i) for c, i in fe["char_to_id"].items()}
-        self.unknown_id = int(fe.get("unknown_id", 0))
-        self.max_chars = int(fe.get("max_chunk_chars", 300))
-        rules = fe.get("cleaning", {})
-        self._lower = bool(rules.get("lowercase", True))
-        self._form = rules.get("unicode_normalization", "NFC")
-        self._collapse = bool(rules.get("collapse_whitespace", True))
-        self._marks = rules.get("terminal_marks", ".!?")
-        self._terminal = rules.get("append_terminal", ".")
+    def __init__(self, spec: dict, bundle_dir: str, base_char_to_id: dict, pad_id: int = 0):
+        self.bundle_dir = bundle_dir
+        self.langs = {c: r for c, r in spec["languages"].items() if r.get("frontend", "chars") in FRONTENDS}
+        self.chars = spec["frontends"].get("chars", {})
+        self.poly = spec["frontends"].get("polyg2p", {})
+        self.char_to_id = {c: int(i) for c, i in self.chars.get("char_to_id", {}).items()}
+        self.base_char_to_id, self.pad_id = base_char_to_id, pad_id
+        self._norm = None  # the add-on's normalize(text, lang), loaded on the first chars-route text
+        self._g2p = None   # path of the add-on's G2P program, checked on the first polyg2p-route text
         self._warned: set = set()
 
-    def clean(self, text: str) -> str:
-        t = str(text)
-        if self._lower:
-            t = t.lower()
-        if self._form:
-            t = unicodedata.normalize(self._form, t)
-        t = " ".join(t.split()) if self._collapse else t.strip()
-        return t if t[-1:] in self._marks else t + self._terminal
+    def _path(self, rel: str) -> str:
+        return os.path.join(self.bundle_dir, *rel.split("/"))
+
+    def _check(self, files: dict, what: str) -> None:
+        for rel, md5 in files.items():
+            p = self._path(rel)
+            if not os.path.exists(p) or _md5(p) != md5:
+                raise RuntimeError(f"new-language add-on: {rel} is missing or is not the file the add-on was "
+                                   f"trained with ({what}); reinstall the add-on")
+
+    def _normalize(self, text: str, lang: str) -> str:
+        if self._norm is None:
+            n = self.chars["normalizer"]
+            self._check(n["files"], "text rules")
+            spec = importlib.util.spec_from_file_location("blue_onnx_newlang_norm", self._path(n["module"]))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            self._norm = mod.normalize
+        return self._norm(text, lang)[0]
+
+    def clean(self, text: str, lang: str) -> str:
+        c = self.chars
+        t = self._normalize(str(text), lang)
+        for a, b in c.get("replace", {}).items():
+            t = t.replace(a, b)
+        t = " ".join(t.split())
+        t = unicodedata.normalize(c.get("unicode_normalization", "NFKD"), t.lower())
+        drop_cat, drop_ch = set(c.get("drop_categories", ())), set(c.get("drop_chars", ()))
+        t = "".join(ch for ch in t if unicodedata.category(ch) not in drop_cat and ch not in drop_ch)
+        t = " ".join(t.split())
+        return t if t[-1:] in c.get("terminal_marks", ".!?") else t + c.get("append_terminal", ".")
+
+    def ipa(self, text: str, lang: str) -> str:
+        if self._g2p is None:
+            self._check({self.poly["binary"]: self.poly["md5"]}, "polyg2p build")
+            self._g2p = self._path(self.poly["binary"])
+            if not os.access(self._g2p, os.X_OK):  # a download does not keep the executable bit
+                os.chmod(self._g2p, os.stat(self._g2p).st_mode | 0o111)
+        line = " ".join(str(text).split())
+        out = subprocess.run([self._g2p, lang], input=line + "\n", capture_output=True, text=True, encoding="utf-8",
+                             check=True).stdout
+        return out.split("\n")[0]
 
     def encode(self, text: str, lang: str) -> list:
-        row = self.langs[lang.lower()]
-        t = self.clean(text)
-        unknown = {c for c in t if c not in self.char_to_id} - self._warned
-        if unknown:  # as trained: they are sent as the padding id, i.e. not spoken
+        lang = lang.lower()
+        row = self.langs[lang]
+        if row.get("frontend", "chars") == "polyg2p":
+            ipa = normalize_ipa(self.ipa(text, lang), lang=lang)
+            unknown = {c for c in ipa if c not in self.base_char_to_id}
+            ids = [self.base_char_to_id.get(c, self.pad_id) for c in ipa]   # as the bundle's own languages
+        else:
+            t = self.clean(text, lang)
+            unknown = {c for c in t if c not in self.char_to_id}
+            ids = [self.char_to_id[c] for c in t if c in self.char_to_id]   # as trained: dropped, not padded
+        if unknown - self._warned:
+            _warn(f"{lang}: symbols outside its alphabet are not spoken: {sorted(unknown - self._warned)}")
             self._warned |= unknown
-            _warn(f"characters outside its alphabet are not spoken: {sorted(unknown)}")
-        return list(row["open_ids"]) + [self.char_to_id.get(c, self.unknown_id) for c in t] + list(row["close_ids"])
+        return list(row["open_ids"]) + ids + list(row["close_ids"])
 
     def max_chunk_chars(self, lang: str) -> int:
-        return int(self.langs[lang.lower()].get("max_chunk_chars", self.max_chars))
+        row = self.langs[lang.lower()]
+        fe = self.poly if row.get("frontend", "chars") == "polyg2p" else self.chars
+        return int(row.get("max_chunk_chars", fe.get("max_chunk_chars", 300)))
 
     def __call__(self, text_list: list, lang_list: list, *_unused) -> tuple:
         encoded = [np.array(self.encode(t, lg), dtype=np.int64) for t, lg in zip(text_list, lang_list)]
@@ -111,7 +173,9 @@ class NewLangs:
         self.onnx_dir = onnx_dir
         self.spec = spec
         self.version = spec.get("version")
-        self.processor = CharProcessor(spec)
+        tp = base.text_processor
+        self.processor = NewLangFront(spec, os.path.dirname(os.path.abspath(onnx_dir)),
+                                      getattr(tp, "_char_to_id", None) or {}, int(getattr(tp, "pad_id", 0)))
         self.langs = frozenset(self.processor.langs)
         self._base, self._opts, self._providers = base, opts, providers
         self._tts: Optional[NewLangTTS] = None
@@ -128,7 +192,7 @@ class NewLangs:
                 b.vector_est_ort, b.vocoder_ort,  # the bundle's own sessions, shared
                 g2p=None, u_text=b._u_text, u_ref=b._u_ref, latent_stats=stats,
             )
-            tts.min_latent_frames = int(self.spec["frontends"]["chars"].get("min_latent_frames", 0))
+            tts.min_latent_frames = int(self.spec.get("inference", {}).get("min_latent_frames", 0))
             self._tts = tts
         return self._tts
 
@@ -168,8 +232,7 @@ def load_new_langs(onnx_dir: str, base: TextToSpeech, opts, providers) -> Option
         if not os.path.exists(p) or (size is not None and os.path.getsize(p) != int(size)):
             _warn(f"{name} is missing or incomplete next to {SPEC_FILE}; ignored")
             return None
-    default = spec.get("default_frontend", "chars")
-    skipped = sorted(c for c, row in spec.get("languages", {}).items() if row.get("frontend", default) not in FRONTENDS)
+    skipped = sorted(c for c, row in spec.get("languages", {}).items() if row.get("frontend", "chars") not in FRONTENDS)
     if skipped:
         _warn(f"languages with a front end this version does not have are left out: {skipped}")
     addon = NewLangs(onnx_dir, spec, base, opts, providers)

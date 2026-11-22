@@ -13,7 +13,8 @@ by pointing its base URL at this server.
 
 Extensions to the OpenAI request (all optional):
 
-- ``language``: ``he``, ``en``, ``de``, ``es``, ``it``, ``ru`` or ``yi``. Without it, a
+- ``language``: ``he``, ``en``, ``de``, ``es``, ``it``, ``ru`` or ``yi``, plus the languages of the bundle's
+  new-language add-on when it is installed (``fr``, ``pl``, ``ko``, ...; see ``new_langs.json``). Without it, a
   segment containing Hebrew letters is read as ``he``, anything else as ``en``.
 - Voice markers: ``[name]`` inside ``input`` switches to that voice from that point on,
   e.g. ``"Hello there. [adam] And hello from me."``. Only names of available voices
@@ -162,6 +163,8 @@ class BlueEngine:
         rel = (self._tts.tts.release or {}).get("inference", {})
         self.join_silence = float(rel.get("join_silence_s", 0.0))
         self.sample_rate = int(self._tts.sample_rate)
+        addon = getattr(self._tts.tts, "new_langs", None)   # the bundle's new-language add-on, if installed
+        self.extra_languages = tuple(sorted(addon.langs)) if addon is not None else ()
         self._lock = threading.Lock()
 
     @property
@@ -446,8 +449,9 @@ def create_app(engine: Optional[Engine] = None, settings: Optional[Settings] = N
             raise APIError(400, f"response_format {fmt!r} needs ffmpeg (or a libsndfile that writes it), "
                            f"which this server does not have; available: {have}", "response_format")
         lang = req.language.lower() if req.language else None
-        if lang is not None and lang not in LANGUAGES:
-            raise APIError(400, f"unsupported language {req.language!r}; one of {', '.join(LANGUAGES)}", "language")
+        languages = LANGUAGES + tuple(getattr(e, "extra_languages", ()))
+        if lang is not None and lang not in languages:
+            raise APIError(400, f"unsupported language {req.language!r}; one of {', '.join(languages)}", "language")
         sf_ = (req.stream_format or "").lower() or None
         if sf_ not in (None, "audio", "sse"):
             raise APIError(400, "stream_format must be 'audio' or 'sse'", "stream_format")

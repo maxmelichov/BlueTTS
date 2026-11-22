@@ -259,19 +259,24 @@ Bundles without the section load exactly as before.
 
 ## New-language add-on
 
-A bundle can carry an add-on for more languages: three extra files next to its graphs,
-`new_langs.json`, `text_encoder_new.onnx` and `duration_predictor_new.onnx`. Nothing else in
-the bundle changes, and the languages the bundle already speaks never touch these files.
+A bundle can carry an add-on for more languages: `onnx/new_langs.json`, `onnx/text_encoder_new.onnx`,
+`onnx/duration_predictor_new.onnx` and the folder `frontend/new_langs/`. Nothing else in the bundle
+changes, and the languages the bundle already speaks never touch these files.
 
 - **Routing.** A language listed in `new_langs.json` goes to the add-on's text encoder and duration
   predictor, then through the bundle's own vector estimator, vocoder, voices and sampling loop.
   Any other language runs as it does without the add-on. Without the files nothing changes.
-- **Text.** The add-on's `"chars"` front end reads characters: the text is lower-cased, NFC-normalized,
-  its spaces collapsed, and a `.` is added unless it ends in `.`, `!` or `?`. There is no G2P and no
-  text normalizer (`normalize_text` and `text_is_phonemes` have no effect), so digits and symbols are
-  read as written; a character outside the add-on's alphabet is not spoken (a warning names it).
-- **Chunks.** Long text is cut as usual, at `max_chunk_chars` characters per chunk (per language in
-  `new_langs.json`).
+- **Text.** Each add-on language has one of two front ends (`"frontend"` in `new_langs.json`):
+  - `"polyg2p"`: the add-on's own G2P program, `frontend/new_langs/g2p` (Linux x86-64, glibc 2.34 or
+    newer). It is a separate program on purpose: the `polyg2p` package that reads the bundle's own
+    languages stays as it is. The IPA gets the bundle's ids, as for the bundle's languages.
+  - `"chars"`: no G2P. The add-on's text rules (`frontend/new_langs/newlang_norm.py`) read numbers aloud
+    and map punctuation, then each character gets an id. A character outside the add-on's alphabet is
+    dropped (a warning names it).
+
+  `normalize_text` and `text_is_phonemes` have no effect on add-on languages. The front-end files are
+  checked against the md5s in `new_langs.json` on first use.
+- **Chunks.** Long text is cut as usual, at `max_chunk_chars` characters per chunk.
 - **Batches.** One `batch()` call holds add-on languages or the bundle's own languages, not both.
 - **ONNX only**, like release bundles.
 

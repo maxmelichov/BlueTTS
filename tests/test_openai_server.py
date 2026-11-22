@@ -144,6 +144,13 @@ class TestOpenAIServer(unittest.TestCase):
         self.client.post("/v1/audio/speech", json={"input": "Hi.", "response_format": "wav"})
         self.assertEqual(self.engine.calls[-1][1], "adam")
 
+    def test_addon_languages_are_accepted_only_when_the_engine_has_them(self):
+        self.assertEqual(self.post(input="Bonjour.", language="fr").status_code, 400)
+        self.engine.extra_languages = ("fr", "ko")
+        self.assertEqual(self.post(input="Bonjour.", language="fr").status_code, 200)
+        self.assertEqual(self.engine.calls[-1][2], "fr")
+        self.assertEqual(self.post(input="Hola.", language="xx").status_code, 400)
+
     def test_language_detection_and_override(self):
         self.post(input="שלום עולם.")
         self.assertEqual(self.engine.calls[-1][2], "he")

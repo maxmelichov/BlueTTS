@@ -5,6 +5,7 @@ through the bundle's own text encoder and duration predictor; (2) an add-on lang
 add-on's text encoder and duration predictor and synthesized by the bundle's own vector estimator and vocoder.
 """
 
+import hashlib
 import json
 import os
 import tempfile
@@ -16,43 +17,97 @@ import numpy as np
 
 from src.blue_onnx import Style, TextToSpeech, load_text_processor
 from src.blue_onnx import new_langs as nl
-from src.blue_onnx.new_langs import CharProcessor, NewLangs, load_new_langs
+from src.blue_onnx.ipa_text import normalize_ipa
+from src.blue_onnx.new_langs import NewLangFront, NewLangs, load_new_langs
 
 KEEP = {" ": 3, ",": 8, ".": 10, "?": 13, "!": 4, ";": 12, ":": 11, "'": 5, "-": 9}   # the base model's ids
-CHARS = sorted("abcdefghijklmnopqrstuvwxyzàéèçñşığöü0123456789")
+CHARS = sorted(set(unicodedata.normalize("NFKD", "abcdefghijklmnopqrstuvwxyzàéèçñşığöü한국") + "ािक"))
 OPEN = {"fr": [255, 19, 30, 48], "tr": [255, 31, 30, 48]}
 CLOSE = {"fr": [255, 200, 19, 30, 48], "tr": [255, 200, 31, 30, 48]}
 
 
-def _spec(**over):
+NORM = '''"""A stand-in for the add-on's text rules: digits become words, quotes go, an en dash is a comma."""
+def normalize(text, lang):
+    for d, w in zip("0123456789", "zero one two three four five six seven eight nine".split()):
+        text = text.replace(d, " " + w + " ")
+    return text.replace('"', " ").replace("\u2013", ","), []
+'''
+G2P = '''#!/bin/sh
+# a stand-in for the add-on's G2P program: one line in, one line out
+read line; echo "$1:$line" | tr 'A-Z' 'a-z'
+'''
+BASE = {c: 20 + i for i, c in enumerate("abcdefghijklmnopqrstuvwxyz")}
+BASE.update(KEEP)
+
+
+def _md5(p):
+    return hashlib.md5(open(p, "rb").read()).hexdigest()
+
+
+def _bundle():
+    """A bundle folder with the add-on's front-end files (no graphs)."""
+    root = tempfile.mkdtemp()
+    fe = os.path.join(root, "frontend", "new_langs")
+    os.makedirs(fe)
+    os.makedirs(os.path.join(root, "onnx"))
+    with open(os.path.join(fe, "newlang_norm.py"), "w", encoding="utf-8") as f:
+        f.write(NORM)
+    with open(os.path.join(fe, "g2p"), "w", encoding="utf-8") as f:
+        f.write(G2P)   # written without the executable bit, like a download
+    return root
+
+
+def _spec(root=None, **over):
+    root = root or _bundle()
+    fe = os.path.join(root, "frontend", "new_langs")
     spec = {
-        "format": "blue-new-langs", "format_version": 1, "version": "test", "base_model": "bluev3-test",
+        "format": "blue-new-langs", "format_version": 3, "version": "test", "base_model": "bluev3-test",
         "graphs": {"text_encoder": "text_encoder_new.onnx", "duration_predictor": "duration_predictor_new.onnx"},
-        "default_frontend": "chars",
+        "inference": {"min_latent_frames": 10},
         "languages": {
-            "fr": {"frontend": "chars", "open_ids": OPEN["fr"], "close_ids": CLOSE["fr"]},
-            "tr": {"open_ids": OPEN["tr"], "close_ids": CLOSE["tr"], "max_chunk_chars": 20},   # frontend: the default
+            "fr": {"frontend": "polyg2p", "open_ids": OPEN["fr"], "close_ids": CLOSE["fr"]},
+            "tr": {"frontend": "chars", "open_ids": OPEN["tr"], "close_ids": CLOSE["tr"], "max_chunk_chars": 20},
         },
-        "frontends": {"chars": {
-            "cleaning": {"lowercase": True, "unicode_normalization": "NFC", "strip": True, "collapse_whitespace": True,
-                         "terminal_marks": ".!?", "append_terminal": "."},
-            "unknown_id": 0, "min_latent_frames": 10, "max_chunk_chars": 60,
-            "char_to_id": {**KEEP, **{c: 256 + i for i, c in enumerate(CHARS)}},
-        }},
+        "frontends": {
+            "chars": {
+                "normalizer": {"module": "frontend/new_langs/newlang_norm.py",
+                               "files": {"frontend/new_langs/newlang_norm.py": _md5(os.path.join(fe, "newlang_norm.py"))}},
+                "replace": {"\u0964": ".", "\u0965": "."}, "lowercase": True, "unicode_normalization": "NFKD",
+                "drop_categories": ["Cf", "Cc", "Co", "Cn", "Cs"], "drop_chars": ["\ufffd"],
+                "terminal_marks": ".!?", "append_terminal": ".", "unknown": "drop", "max_chunk_chars": 60,
+                "char_to_id": {**KEEP, **{c: 256 + i for i, c in enumerate(CHARS)}},
+            },
+            "polyg2p": {"binary": "frontend/new_langs/g2p", "md5": _md5(os.path.join(fe, "g2p")), "max_chunk_chars": 60},
+        },
     }
     spec.update(over)
+    spec["_root"] = root
     return spec
 
 
-def _reference_ids(text, lang):
-    """The rule the add-on is trained and graded with (the PyTorch reference renderer), verbatim."""
+def _reference_chars_ids(text, lang):
+    """The characters route of the training text path (newlang_text.Front.ids), verbatim, over the stand-in rules."""
+    ns = {}
+    exec(NORM, ns)
     new = {c: 256 + i for i, c in enumerate(CHARS)}
+    t = ns["normalize"](str(text), lang)[0]
+    t = " ".join(str(t).replace("\u0964", ".").replace("\u0965", ".").split())
+    t = unicodedata.normalize("NFKD", t.lower())
+    t = "".join(c for c in t if unicodedata.category(c) not in {"Cf", "Cc", "Co", "Cn", "Cs"} and c != "\ufffd")
+    t = " ".join(t.split())
+    t = t if t[-1:] in ".!?" else t + "."
+    out = [KEEP[c] if c in KEEP else new[c] for c in t if c in KEEP or c in new]
+    return OPEN[lang] + out + CLOSE[lang]
 
-    def clean(t):
-        t = unicodedata.normalize("NFC", str(t).lower()).strip()
-        t = " ".join(t.split())
-        return t if t[-1:] in ".!?" else t + "."
-    return OPEN[lang] + [KEEP[c] if c in KEEP else new.get(c, 0) for c in clean(text)] + CLOSE[lang]
+
+def _reference_poly_ids(text, lang):
+    """The polyg2p route: the program's line, the bundle's IPA normalization and vocabulary, unknown -> pad."""
+    ipa = normalize_ipa(f"{lang}:" + " ".join(text.split()).lower(), lang=lang)
+    return OPEN[lang] + [BASE.get(c, 0) for c in ipa] + CLOSE[lang]
+
+
+def _reference_ids(text, lang):
+    return _reference_poly_ids(text, lang) if lang == "fr" else _reference_chars_ids(text, lang)
 
 
 class _Input:
@@ -81,6 +136,8 @@ class _BaseProcessor:
     """The bundle's tokenizer: refuses languages it does not have, as ``UnicodeProcessor`` does."""
 
     release = False
+    _char_to_id = BASE
+    pad_id = 0
 
     def __call__(self, text_list, lang_list, *_args):
         for lang in lang_list:
@@ -111,7 +168,8 @@ def _base_tts():
 
 def _attach(tts, spec=None):
     """Attach an add-on whose two sessions are fakes (duration 2.5 s, another text encoder)."""
-    addon = NewLangs("unused", spec or _spec(), tts, None, None)
+    spec = spec or _spec()
+    addon = NewLangs(os.path.join(spec["_root"], "onnx"), spec, tts, None, None)
     addon.sessions = _sessions(2.5, -3.0)
     fake = lambda path, *_: addon.sessions[0 if "duration" in os.path.basename(path) else 1]  # noqa: E731
     with mock.patch.object(nl, "load_onnx", fake):
@@ -124,27 +182,42 @@ def _style(bsz=1):
     return Style(np.zeros((bsz, 2, 4), np.float32), np.zeros((bsz, 1, 3), np.float32))
 
 
-class TestCharProcessor(unittest.TestCase):
+class TestFront(unittest.TestCase):
     def setUp(self):
-        self.p = CharProcessor(_spec())
+        self.spec = _spec()
+        self.p = NewLangFront(self.spec, self.spec["_root"], BASE, 0)
 
-    def test_ids_equal_the_reference_rule(self):
-        texts = ["Bonjour,  le MONDE", "déjà vu!", "déjà vu", "  où est-ce?  ", "l'été: 25 degrés; ça va.",
-                 "tab\tand\nnewline", "İstanbul'da", "x", ""]
-        for lang in ("fr", "tr"):
-            for t in texts:
-                self.assertEqual(self.p.encode(t, lang), _reference_ids(t, lang), (lang, t))
+    def test_chars_ids_equal_the_reference_rule(self):
+        texts = ["Merhaba,  DÜNYA", "güneş 3 kez!", "gu\u0308nes\u0327", "  ne oldu?  ", 'o "evet" dedi \u2013 sonra', "tab\tand\nnewline",
+                 "İstanbul'da", "zero\u200bwidth", "क्या\u0964", "x", ""]
+        for t in texts:
+            self.assertEqual(self.p.encode(t, "tr"), _reference_chars_ids(t, "tr"), t)
 
-    def test_unknown_characters_are_the_padding_id(self):
-        ids = self.p.encode("a§b", "fr")
-        self.assertEqual(ids[len(OPEN["fr"]):-len(CLOSE["fr"])], [256 + CHARS.index("a"), 0, 256 + CHARS.index("b"), KEEP["."]])
+    def test_chars_outside_the_inventory_are_dropped(self):
+        ids = self.p.encode("a§bж", "tr")
+        self.assertEqual(ids[len(OPEN["tr"]):-len(CLOSE["tr"])], [256 + CHARS.index("a"), 256 + CHARS.index("b"), KEEP["."]])
+
+    def test_polyg2p_route_uses_the_program_and_the_base_vocabulary(self):
+        for t in ["Bonjour  le monde", "ça va?", "un, deux"]:
+            self.assertEqual(self.p.encode(t, "fr"), _reference_poly_ids(t, "fr"), t)
+        self.assertEqual(self.p.ipa("Un  Deux", "FR".lower()), "fr:un deux")
+
+    def test_front_end_files_are_checked(self):
+        with open(os.path.join(self.spec["_root"], "frontend", "new_langs", "newlang_norm.py"), "a") as f:
+            f.write("# edited\n")
+        with self.assertRaises(RuntimeError):
+            self.p.encode("merhaba", "tr")
+        with open(os.path.join(self.spec["_root"], "frontend", "new_langs", "g2p"), "a") as f:
+            f.write("# edited\n")
+        with self.assertRaises(RuntimeError):
+            self.p.encode("bonjour", "fr")
 
     def test_batch_is_padded_with_mask(self):
-        ids, mask = self.p(["a", "abc def"], ["fr", "tr"])
+        ids, mask = self.p(["a", "abc def"], ["tr", "tr"])
         self.assertEqual(ids.dtype, np.int64)
         self.assertEqual(ids.shape, (2, len(_reference_ids("abc def", "tr"))))
-        n0 = len(_reference_ids("a", "fr"))
-        self.assertEqual(ids[0, :n0].tolist(), _reference_ids("a", "fr"))
+        n0 = len(_reference_ids("a", "tr"))
+        self.assertEqual(ids[0, :n0].tolist(), _reference_ids("a", "tr"))
         self.assertTrue((ids[0, n0:] == 0).all())
         self.assertEqual(mask.shape, (2, 1, ids.shape[1]))
         self.assertEqual(mask[0, 0].tolist(), [1.0] * n0 + [0.0] * (ids.shape[1] - n0))
@@ -156,7 +229,7 @@ class TestCharProcessor(unittest.TestCase):
 
 class TestLoad(unittest.TestCase):
     def _dir(self, spec, graphs=True):
-        d = tempfile.mkdtemp()
+        d = os.path.join(spec["_root"], "onnx") if spec is not None else tempfile.mkdtemp()
         if spec is not None:
             with open(os.path.join(d, "new_langs.json"), "w", encoding="utf-8") as f:
                 json.dump(spec, f)
@@ -176,7 +249,7 @@ class TestLoad(unittest.TestCase):
 
     def test_unusable_addon_is_ignored(self):
         base = _base_tts()
-        self.assertIsNone(load_new_langs(self._dir(_spec(format_version=2)), base, None, None))
+        self.assertIsNone(load_new_langs(self._dir(_spec(format_version=1)), base, None, None))
         self.assertIsNone(load_new_langs(self._dir(_spec(), graphs=False), base, None, None))
         sized = _spec(files={"text_encoder_new.onnx": {"bytes": 8}})   # the file on disk has 7
         self.assertIsNone(load_new_langs(self._dir(sized), base, None, None))
@@ -187,7 +260,7 @@ class TestLoad(unittest.TestCase):
 
     def test_language_with_an_unknown_frontend_is_left_out(self):
         spec = _spec()
-        spec["languages"]["ja"] = {"frontend": "g2p", "open_ids": [1], "close_ids": [2]}
+        spec["languages"]["ja"] = {"frontend": "kana", "open_ids": [1], "close_ids": [2]}
         addon = load_new_langs(self._dir(spec), _base_tts(), None, None)
         self.assertEqual(addon.langs, frozenset({"fr", "tr"}))
         self.assertIsNone(addon.tts_for("ja"))
@@ -242,7 +315,7 @@ class TestRouting(unittest.TestCase):
     def test_batch_and_stream_are_routed(self):
         tts = _base_tts()
         addon = _attach(tts)
-        wav, dur = tts.batch(["merhaba", "bonjour"], ["tr", "fr"], _style(2), 2)
+        wav, dur = tts.batch(["merhaba", "bonjour"], ["tr", "fr"], _style(2), 2)   # both routes in one batch
         self.assertEqual(wav.shape[0], 2)
         self.assertEqual(addon.sessions[1].feeds[0]["text_ids"][1, :len(_reference_ids("bonjour", "fr"))].tolist(),
                          _reference_ids("bonjour", "fr"))
@@ -259,7 +332,7 @@ class TestRouting(unittest.TestCase):
     def test_long_text_is_cut_at_the_language_limit(self):
         tts = _base_tts()
         addon = _attach(tts)
-        tts("bir iki üç dört beş, altı yedi sekiz dokuz on. on bir on iki on üç.", "tr", _style(), 1)
+        tts("bir iki uc dort bes, alti yedi sekiz dokuz on. on bir on iki on uc.", "tr", _style(), 1)
         feeds = addon.sessions[1].feeds
         self.assertGreater(len(feeds), 1)
         for f in feeds:   # 20 characters per chunk (+ the '.' the cleaning adds, + the tags)
