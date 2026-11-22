@@ -371,3 +371,26 @@ class TestBundleVocabulary(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestChunkScripts(unittest.TestCase):
+    """Add-on languages split at their own scripts' sentence ends; the bundle's languages keep the old rule."""
+
+    def test_japanese_splits_at_kuten_and_joins_without_space(self):
+        from src.blue_onnx import chunk_text
+        from src.blue_onnx.new_langs import NewLangTTS
+        t = "昨日、私は友達と一緒に東京の新しいレストランに行きました。料理はとても美味しくて、店員さんも親切でした。来週もまた行きたいと思っています。でも、予約がなかなか取れないそうです。"
+        got = chunk_text(t, max_len=74, **NewLangTTS._chunk_opts(None, "ja"))
+        self.assertEqual("".join(got), t)
+        self.assertTrue(all(c.endswith("。") for c in got), got)
+
+    def test_arabic_question_mark_ends_a_sentence(self):
+        from src.blue_onnx import chunk_text
+        from src.blue_onnx.new_langs import NewLangTTS
+        got = chunk_text("هل أنت بخير؟ نعم، أنا بخير.", max_len=15, **NewLangTTS._chunk_opts(None, "ar"))
+        self.assertEqual(got[0], "هل أنت بخير؟")
+
+    def test_bundle_languages_unchanged(self):
+        from src.blue_onnx import chunk_text
+        t = "Hello there. 東京に行きました。This is fine? Yes, it is."
+        self.assertEqual(chunk_text(t, max_len=20), chunk_text(t, max_len=20, **TextToSpeech._chunk_opts(None, "en")))

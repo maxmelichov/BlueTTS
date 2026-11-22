@@ -640,6 +640,10 @@ class TextToSpeech:
         noisy_latent = noisy_latent * latent_mask
         return noisy_latent, latent_mask
 
+    def _chunk_opts(self, lang: str) -> dict:
+        """Extra :func:`chunk_text` arguments for ``lang``: none for the bundle's own languages."""
+        return {}
+
     def _chunk_fits(self, lang: str) -> Optional[Callable[[str], bool]]:
         """Release bundles: a chunk fits in ``max_chunk_tokens`` ids, its ``<lang>`` tags included (the model's
         training range); older bundles count characters only."""
@@ -871,7 +875,7 @@ class TextToSpeech:
             if phonemize and self.g2p is not None:
                 seg_text = self.g2p.phonemize(seg_text, lang=lang)
             seg_text, in_span = _strip_tags_keep_spans(seg_text, lang)
-            for chunk in chunk_text(seg_text, max_len=max_len, fits=self._chunk_fits(lang), in_span=in_span):
+            for chunk in chunk_text(seg_text, max_len=max_len, fits=self._chunk_fits(lang), in_span=in_span, **self._chunk_opts(lang)):
                 wav, dur_onnx = self._infer(
                     [chunk],
                     [lang],
@@ -911,7 +915,7 @@ class TextToSpeech:
             if phonemize and self.g2p is not None:
                 seg_text = self.g2p.phonemize(seg_text, lang=lang)
             seg_text, in_span = _strip_tags_keep_spans(seg_text, lang)
-            for chunk in chunk_text(seg_text, max_len=max_len, fits=self._chunk_fits(lang), in_span=in_span):
+            for chunk in chunk_text(seg_text, max_len=max_len, fits=self._chunk_fits(lang), in_span=in_span, **self._chunk_opts(lang)):
                 wav, dur_onnx = self._infer([chunk], [lang], style, total_step, seg_speed, cfg_scale,
                                             pace_blend=seg_pace_blend, pace_dpt_ref=seg_pace_dpt)
                 if not first:
@@ -1468,6 +1472,9 @@ def chunk_text(
     max_len: int = 300,
     fits: Optional[Callable[[str], bool]] = None,
     in_span: Optional[list[bool]] = None,
+    sentence_re: Optional[re.Pattern] = None,
+    cut_marks: str = _CUT_MARKS,
+    joiner: str = " ",
 ) -> list[str]:
     """
     Split text into chunks by paragraphs and sentences.
@@ -1476,6 +1483,9 @@ def chunk_text(
         text: Input text to chunk
         max_len: Maximum length of each chunk in characters (default: 300)
         fits: Optional further limit on a chunk (release bundles: its ids against ``max_chunk_tokens``)
+        sentence_re, cut_marks, joiner: sentence boundaries, cut marks and the string between packed
+            sentences; the defaults are the bundle's own languages' (the add-on passes its scripts', see
+            :meth:`TextToSpeech._chunk_opts`)
         in_span: Per character of ``text``, whether it is inside an inline ``<lang>`` span
             (see :func:`_strip_tags_keep_spans`); a long sentence is cut there only as a last resort
 
@@ -1493,14 +1503,14 @@ def chunk_text(
     chunks = []
     for p0, p1 in _stripped_parts(text, 0, len(text), _PARAGRAPH_RE):
         current_chunk = ""
-        for s0, s1 in _stripped_parts(text, p0, p1, _SENTENCE_RE):
+        for s0, s1 in _stripped_parts(text, p0, p1, sentence_re or _SENTENCE_RE):
             sentence = text[s0:s1]
             if ok(sentence):
                 pieces = [sentence]
             else:
-                pieces = _cut_sentence(sentence, ok, in_span[s0:s1] if in_span else None)
+                pieces = _cut_sentence(sentence, ok, in_span[s0:s1] if in_span else None, cut_marks)
             for piece in pieces:
-                joined = f"{current_chunk} {piece}" if current_chunk else piece
+                joined = f"{current_chunk}{joiner}{piece}" if current_chunk else piece
                 if ok(joined):
                     current_chunk = joined
                 else:
@@ -1530,7 +1540,7 @@ def _stripped_parts(text: str, start: int, end: int, sep: re.Pattern) -> list[tu
     return parts
 
 
-def _cut_sentence(s: str, ok: Callable[[str], bool], in_span: Optional[list[bool]] = None) -> list[str]:
+def _cut_sentence(s: str, ok: Callable[[str], bool], in_span: Optional[list[bool]] = None, cut_marks: str = _CUT_MARKS) -> list[str]:
     """Pieces of a sentence too long for one chunk, each one ``ok``.
 
     Cut after the last comma, semicolon or colon that fits, else at the last space, past a quarter
@@ -1543,7 +1553,7 @@ def _cut_sentence(s: str, ok: Callable[[str], bool], in_span: Optional[list[bool
     flags = list(in_span) if in_span else [False] * len(s)
     while s and not ok(s):
         lo = len(s) // 4
-        tries = [(marks, inside, floor) for inside in (False, True) for floor in (lo, 0) for marks in (_CUT_MARKS, " ")]
+        tries = [(marks, inside, floor) for inside in (False, True) for floor in (lo, 0) for marks in (cut_marks, " ")]
         cut = next((c for t in tries if (c := _last_cut(s, flags, ok, *t))), 0)
         if not cut:
             cut = len(s) - 1

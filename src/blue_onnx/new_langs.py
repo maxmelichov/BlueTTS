@@ -24,6 +24,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import unicodedata
@@ -164,6 +165,10 @@ class NewLangFront:
         return text_ids, length_to_mask(lengths)
 
 
+# the bundle's sentence rule (period, ?, ! then a space), plus 。！？ (no space needed) and ؟ । ॥ then a space
+_NEW_SENTENCE_RE = re.compile(r"(?<=[.!?؟।॥])\s+|(?<=[。！？])\s*")
+
+
 class NewLangTTS(TextToSpeech):
     """:class:`~blue_onnx.TextToSpeech` over the add-on's text encoder and duration predictor and the bundle's own
     vector-estimator and vocoder sessions. The synthesis loop is the parent's, unchanged."""
@@ -179,6 +184,13 @@ class NewLangTTS(TextToSpeech):
     def _chunk_fits(self, lang: str) -> Optional[Callable[[str], bool]]:
         limit = self.text_processor.max_chunk_chars(lang)
         return lambda s: len(s) <= limit
+
+    def _chunk_opts(self, lang: str) -> dict:
+        """Sentence ends and cut marks of the add-on's scripts: Japanese 。！？ (no space after them, and packed
+        sentences are joined without one, as Japanese is written), Arabic ؟ ، ؛, Devanagari । ॥, full-width
+        ，；： and 、. Without them a Japanese paragraph is one "sentence" cut at a character inside a word."""
+        return dict(sentence_re=_NEW_SENTENCE_RE, cut_marks=",;:、，；：،؛",
+                    joiner="" if lang.lower() == "ja" else " ")
 
 
 class NewLangs:
