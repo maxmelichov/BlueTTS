@@ -112,7 +112,7 @@ class TestQuantize(unittest.TestCase):
             [helper.make_tensor_value_info("y", TensorProto.FLOAT, ["B", 32])],
             [numpy_helper.from_array(w, "w")],
         )
-        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)], ir_version=10)   # onnx >= 1.23 defaults to IR 14; onnxruntime 1.29 loads up to IR 13
         d = tempfile.mkdtemp()
         src = os.path.join(d, "vector_estimator.onnx")
         onnx.save(model, src)
