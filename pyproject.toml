@@ -21,6 +21,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Japanese in the new-language add-on: kanji/kana -> katakana readings, as the add-on was trained
+# (fugashi MIT; MeCab BSD-3; UniDic-lite under its BSD option). Without it Japanese text raises a clear error.
+japanese = [
+    "fugashi>=1.3",
+    "unidic-lite>=1.0.8",
+]
 # Hebrew numbers that agree with the counted noun (3 ילדים → שלושה, 3 בנות → שלוש), plus
 # 12-hour clock readings and month-name dates. Pure Python; without it the normalizer
 # falls back to plain cardinals.

@@ -96,9 +96,24 @@ class NewLangFront:
             self._norm = mod.normalize
         return self._norm(text, lang)[0]
 
+    def _ja_kana(self, t: str) -> str:
+        """Japanese: kanji/kana -> katakana pronunciation (UniDic ``pron``), as in training. Kanji readings depend on
+        context and the add-on was trained on kana, so raw kanji would be read wrongly. Needs ``fugashi`` and
+        ``unidic-lite`` (MIT; MeCab BSD-3; UniDic-lite under its BSD option): ``pip install fugashi unidic-lite``."""
+        if getattr(self, "_ja", None) is None:
+            try:
+                import fugashi
+            except ImportError as e:
+                raise RuntimeError("Japanese needs fugashi and unidic-lite: pip install fugashi unidic-lite") from e
+            self._ja = fugashi.Tagger()
+        return "".join(w.feature.pron if getattr(w.feature, "pron", None) not in (None, "*", "") else w.surface
+                       for w in self._ja(t))
+
     def clean(self, text: str, lang: str) -> str:
         c = self.chars
         t = self._normalize(str(text), lang)
+        if lang == "ja":
+            t = self._ja_kana(t)
         for a, b in c.get("replace", {}).items():
             t = t.replace(a, b)
         t = " ".join(t.split())

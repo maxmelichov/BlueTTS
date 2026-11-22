@@ -193,6 +193,18 @@ class TestFront(unittest.TestCase):
         for t in texts:
             self.assertEqual(self.p.encode(t, "tr"), _reference_chars_ids(t, "tr"), t)
 
+    def test_japanese_is_read_as_katakana(self):
+        """Japanese is converted to katakana readings before the character table (the add-on was trained on kana)."""
+        try:
+            import fugashi  # noqa: F401
+        except ImportError:
+            self.skipTest("fugashi not installed (pip install fugashi unidic-lite)")
+        t = self.p._normalize("東京に行きます", "ja")
+        self.assertEqual(self.p._ja_kana(t), "トーキョーニイキマス")
+        with mock.patch.object(self.p, "_ja_kana", side_effect=lambda s: "KANA") as k:
+            self.p.clean("東京", "ja"); self.p.clean("Merhaba", "tr")
+        self.assertEqual(k.call_count, 1)
+
     def test_chars_outside_the_inventory_are_dropped(self):
         ids = self.p.encode("a§bж", "tr")
         self.assertEqual(ids[len(OPEN["tr"]):-len(CLOSE["tr"])], [256 + CHARS.index("a"), 256 + CHARS.index("b"), KEEP["."]])
