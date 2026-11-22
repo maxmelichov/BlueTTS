@@ -272,7 +272,13 @@ changes, and the languages the bundle already speaks never touch these files.
     languages stays as it is. The IPA gets the bundle's ids, as for the bundle's languages.
   - `"chars"`: no G2P. The add-on's text rules (`frontend/new_langs/newlang_norm.py`) read numbers aloud
     and map punctuation, then each character gets an id. A character outside the add-on's alphabet is
-    dropped (a warning names it).
+    dropped (a warning names it). Japanese is first turned into katakana readings with fugashi and the
+    unidic-lite dictionary, as in training; install them with `pip install "blue-onnx[japanese]"`
+    (or `pip install fugashi unidic-lite`). Without them Japanese text raises an error saying so.
+- **Long text.** Text is cut into chunks no longer than the longest training text of the language
+  (`max_chunk_chars`), at sentence ends: `.` `!` `?` and also `。` `！` `？` `؟` `।` `॥`; a long sentence is
+  cut after a comma-like mark (`,` `;` `:` `、` `，` `،` `؛`) or a space. Japanese sentences are joined
+  without a space.
 
   `normalize_text` and `text_is_phonemes` have no effect on add-on languages. The front-end files are
   checked against the md5s in `new_langs.json` on first use.

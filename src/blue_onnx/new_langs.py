@@ -104,9 +104,14 @@ class NewLangFront:
         if getattr(self, "_ja", None) is None:
             try:
                 import fugashi
+                import unidic_lite
             except ImportError as e:
                 raise RuntimeError("Japanese needs fugashi and unidic-lite: pip install fugashi unidic-lite") from e
-            self._ja = fugashi.Tagger()
+            try:  # pinned to unidic-lite, the dictionary of training: a plain Tagger() prefers the full `unidic` if installed
+                self._ja = fugashi.Tagger("-d " + unidic_lite.DICDIR)
+            except RuntimeError as e:
+                raise RuntimeError("Japanese: the unidic-lite dictionary could not be loaded; reinstall it: "
+                                   "pip install --force-reinstall unidic-lite") from e
         return "".join(w.feature.pron if getattr(w.feature, "pron", None) not in (None, "*", "") else w.surface
                        for w in self._ja(t))
 
