@@ -33,14 +33,15 @@ from typing import Callable, Optional, Union
 import numpy as np
 
 from . import TextToSpeech, length_to_mask, load_onnx
+from .cpu import int8_vector_estimator_path
 from .ipa_text import normalize_ipa
 
 SPEC_FILE = "new_langs.json"
 # Add-on files read, in this order. Each is a separate add-on (own text encoder + duration predictor + front end);
 # ``he_plain.json`` is the plain-Hebrew add-on (Hebrew letters, no nikud, no IPA) under its own code ``hep``.
-SPEC_FILES = (SPEC_FILE, "he_plain.json")
+SPEC_FILES = (SPEC_FILE, "he_plain.json", "base_adapter.json")
 FORMAT_VERSION = 3
-FRONTENDS = ("chars", "polyg2p", "he_plain")
+FRONTENDS = ("chars", "polyg2p", "he_plain", "bundle")
 
 _HE_MARK = "[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]"   # Hebrew combining marks (cantillation, nikud, U+05AF)
 
@@ -249,19 +250,48 @@ class NewLangs:
         self.processor = NewLangFront(spec, os.path.dirname(os.path.abspath(onnx_dir)),
                                       getattr(tp, "_char_to_id", None) or {}, int(getattr(tp, "pad_id", 0)))
         self.langs = frozenset(self.processor.langs)
+        fes = {r.get("frontend", "chars") for r in self.processor.langs.values()}
+        self.bundle_route = fes == {"bundle"}
+        if "bundle" in fes and not self.bundle_route:
+            raise ValueError("an add-on file lists either bundle languages (frontend 'bundle') or its own front ends, not both")
+        if {"he", "yi"} & self.langs and self.bundle_route:
+            raise ValueError("Hebrew and Yiddish never go through an adapter vector estimator")
         self._base, self._opts, self._providers = base, opts, providers
         self._tts: Optional[NewLangTTS] = None
 
+    def _vector_estimator(self):
+        """The bundle's vector-estimator session, or the add-on's own (``graphs.vector_estimator``: a language-gated
+        adapter inside the flow, release/export_vf_adapter.py), opened at the bundle's precision. Bundle languages
+        that no add-on lists keep the bundle's session: the adapter graph never runs for them."""
+        b, g = self._base, self.spec["graphs"]
+        if "vector_estimator" not in g:
+            return b.vector_est_ort
+        p = os.path.join(self.onnx_dir, g["vector_estimator"])
+        if getattr(b, "_precision", "fp32") == "int8":
+            p = int8_vector_estimator_path(self.onnx_dir, p) or p
+        return load_onnx(p, self._opts, self._providers)
+
     @property
-    def tts(self) -> NewLangTTS:
+    def tts(self) -> TextToSpeech:
         if self._tts is None:
             b, g = self._base, self.spec["graphs"]
             stats = None if b._latent_mean is None else (b._latent_mean, b._latent_std, b._normalizer_scale)
+            if self.bundle_route:   # bundle languages (en de es it ru) on the adapter's vector estimator, bundle text path
+                tts = TextToSpeech(
+                    b.cfgs, b.text_processor,
+                    load_onnx(os.path.join(self.onnx_dir, g["duration_predictor"]), self._opts, self._providers) if "duration_predictor" in g else b.dp_ort,
+                    load_onnx(os.path.join(self.onnx_dir, g["text_encoder"]), self._opts, self._providers) if "text_encoder" in g else b.text_enc_ort,
+                    self._vector_estimator(), b.vocoder_ort,
+                    g2p=b.g2p, u_text=b._u_text, u_ref=b._u_ref, latent_stats=stats,
+                )
+                tts.bundle_route = True
+                self._tts = tts
+                return tts
             tts = NewLangTTS(
                 b.cfgs, self.processor,
                 load_onnx(os.path.join(self.onnx_dir, g["duration_predictor"]), self._opts, self._providers),
                 load_onnx(os.path.join(self.onnx_dir, g["text_encoder"]), self._opts, self._providers),
-                b.vector_est_ort, b.vocoder_ort,  # the bundle's own sessions, shared
+                self._vector_estimator(), b.vocoder_ort,  # the bundle's own sessions, shared (unless the add-on has its own flow)
                 g2p=None, u_text=b._u_text, u_ref=b._u_ref, latent_stats=stats,
             )
             tts.min_latent_frames = int(self.spec.get("inference", {}).get("min_latent_frames", 0))

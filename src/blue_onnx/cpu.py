@@ -143,14 +143,18 @@ def int8_vector_estimator_path(onnx_dir: str, src: str, create: bool = True) -> 
     """Path of the int8 vector estimator for a bundle: ``<onnx_dir>/vector_estimator.int8.onnx`` if the bundle
     ships one, else a cached copy (made from ``src`` on first use, in the bundle when it is writable, otherwise
     under ``~/.cache/blue_onnx``). ``None`` if it does not exist and ``create`` is false or quantizing fails."""
-    shipped = os.path.join(onnx_dir, INT8_VECTOR_ESTIMATOR)
+    # an add-on's own vector estimator (vector_estimator_new.onnx) has its own int8 file (vector_estimator_new.int8.onnx):
+    # it must never resolve to the bundle's vector_estimator.int8.onnx
+    base = os.path.basename(src)
+    name = INT8_VECTOR_ESTIMATOR if base == "vector_estimator.onnx" else base[: -len(".onnx")] + ".int8.onnx"
+    shipped = os.path.join(onnx_dir, name)
     if os.path.exists(shipped):
         return shipped
     st = os.stat(src)
     # str hash() is salted per process; the cache key must be stable across runs
     key = f"{os.path.realpath(src)}|{st.st_size}|{int(st.st_mtime)}".encode()
     tag = hashlib.sha1(key).hexdigest()[:12]
-    cached = os.path.join(_cache_dir(), "int8", tag, INT8_VECTOR_ESTIMATOR)
+    cached = os.path.join(_cache_dir(), "int8", tag, name)
     if os.path.exists(cached):
         return cached
     if not create:

@@ -791,6 +791,10 @@ class TextToSpeech:
         and duration predictor (no G2P, no normalizer), then synthesized by the same vector estimator and vocoder.
         """
         new = self._new_lang_tts(lang)
+        if new is not None and getattr(new, "bundle_route", False):   # bundle language on the adapter's vector estimator:
+            return new(text, lang, style, total_step, speed, cfg_scale, silence_duration,   # the bundle's own text path
+                       text_is_phonemes=text_is_phonemes, pace_blend=pace_blend, pace_dpt_ref=pace_dpt_ref,
+                       normalize_text=normalize_text, stream=stream)
         if new is not None:
             return new(text, lang, style, total_step, speed, cfg_scale, silence_duration, text_is_phonemes=True,
                        pace_blend=pace_blend, pace_dpt_ref=pace_dpt_ref, stream=stream)
@@ -970,6 +974,9 @@ class TextToSpeech:
         batch-1 bundles raise an ONNX Runtime shape error.
         """
         new = self._new_lang_tts(lang_list)
+        if new is not None and getattr(new, "bundle_route", False):
+            return new.batch(text_list, lang_list, style, total_step, speed, cfg_scale, pace_blend, pace_dpt_ref,
+                             text_is_phonemes=text_is_phonemes, normalize_text=normalize_text)
         if new is not None:  # add-on languages (all rows, or none): see __call__
             return new.batch(text_list, lang_list, style, total_step, speed, cfg_scale, pace_blend, pace_dpt_ref,
                              text_is_phonemes=True)
@@ -1222,6 +1229,7 @@ def load_text_to_speech(
     )
     from .new_langs import load_new_langs  # imports this module: only once it is fully defined
 
+    tts._precision = precision   # an add-on's own vector estimator (vf_adapter) is loaded at the same precision
     tts.new_langs = load_new_langs(onnx_dir, tts, opts, providers)  # None unless the bundle holds new_langs.json
     return tts
 
