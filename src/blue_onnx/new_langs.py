@@ -36,8 +36,29 @@ from . import TextToSpeech, length_to_mask, load_onnx
 from .ipa_text import normalize_ipa
 
 SPEC_FILE = "new_langs.json"
+# Add-on files read, in this order. Each is a separate add-on (own text encoder + duration predictor + front end);
+# ``he_plain.json`` is the plain-Hebrew add-on (Hebrew letters, no nikud, no IPA) under its own code ``hep``.
+SPEC_FILES = (SPEC_FILE, "he_plain.json")
 FORMAT_VERSION = 3
-FRONTENDS = ("chars", "polyg2p")
+FRONTENDS = ("chars", "polyg2p", "he_plain")
+
+_HE_MARK = "[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]"   # Hebrew combining marks (cantillation, nikud, U+05AF)
+
+
+def he_plain(t: str, keep_vowel_letters: bool = True) -> str:
+    """Hebrew with or without nikud -> plain letters, exactly the rule the plain-Hebrew add-on was trained with
+    (``newlang_text.he_plain``): presentation forms decomposed, maqaf/paseq/nun hafukha -> space, sof pasuq -> ``.``,
+    marks removed, geresh -> ``'``, gershayim kept inside a word as ``"``, other double quotes dropped, brackets -> ``,``.
+    ``keep_vowel_letters=False`` also drops the vowel letters a nikud text marks with U+05AF (defective spelling)."""
+    t = unicodedata.normalize("NFKD", str(t))
+    t = t.replace("\u05BE", " ").replace("\u05C0", " ").replace("\u05C6", " ").replace("\u05C3", ".")
+    if not keep_vowel_letters:
+        t = re.sub(f"[\u05D0-\u05EA]{_HE_MARK}*\u05AF{_HE_MARK}*", "", t)
+    t = re.sub(_HE_MARK, "", t).replace("\u05F3", "'").replace("\u05F4", '"').replace("\u2026", ",")
+    t = re.sub('(?<=[\u05D0-\u05EA])["\u201D\u201C](?=[\u05D0-\u05EA])', "\u05F4", t)
+    t = re.sub('["\u201C\u201D\u201E\u00AB\u00BB]', " ", t).replace("\u05F4", '"')
+    t = re.sub("[()\\[\\]{}]", ",", t)
+    return " ".join(t.split())
 
 
 def _warn(msg: str) -> None:
@@ -73,6 +94,9 @@ class NewLangFront:
 
     - ``polyg2p``: IPA from the add-on's G2P program, normalized like the bundle's own languages
       (:func:`~blue_onnx.ipa_text.normalize_ipa`), each symbol -> its id in the bundle's vocabulary.
+    - ``he_plain`` (plain Hebrew): numbers, dates, prices, percentages read as Hebrew words by the package's own
+      Hebrew normalizer (:func:`~blue_onnx.text_norm.prepare_text_for_synthesis`), nikud stripped
+      (:func:`he_plain`), then exactly the ``chars`` steps below with the add-on's own character table.
     - ``chars``: ``normalize(text, lang)`` of the add-on's text rules, danda -> ``.``, lower-case, NFKD, format and
       control characters dropped, spaces collapsed, a ``.`` appended unless the text ends in ``.``, ``!`` or ``?``;
       each character -> its id in ``char_to_id``. A character outside that table is dropped (a warning names it).
@@ -130,6 +154,9 @@ class NewLangFront:
 
     def clean(self, text: str, lang: str) -> str:
         c = self.chars
+        if self.langs.get(lang, {}).get("frontend") == "he_plain":
+            from .text_norm import prepare_text_for_synthesis
+            text = he_plain(prepare_text_for_synthesis(str(text), "he", mark_slow=False))
         t = self._normalize(str(text), lang)
         if lang == "ja":
             t = self._ja_kana(t)
@@ -255,10 +282,41 @@ class NewLangs:
         return self.tts
 
 
-def load_new_langs(onnx_dir: str, base: TextToSpeech, opts, providers) -> Optional[NewLangs]:
-    """The bundle's add-on, or ``None`` when ``onnx_dir`` has no ``new_langs.json`` (the usual case) or the add-on
-    cannot be used with this bundle or this version of the package (said in a warning; the bundle's own languages
-    work either way)."""
+class AddonSet:
+    """Several add-ons in one bundle (e.g. the new languages and plain Hebrew): each language belongs to one of them.
+    Only built when more than one add-on file is present; with one, :func:`load_new_langs` returns that add-on itself."""
+
+    def __init__(self, addons: list):
+        self.addons = list(addons)
+        self.langs = frozenset().union(*(a.langs for a in self.addons))
+        self.version = ",".join(str(a.version) for a in self.addons)
+
+    def tts_for(self, lang: Union[str, list]) -> Optional[NewLangTTS]:
+        codes = [lang] if isinstance(lang, str) else list(lang)
+        owner = [next((a for a in self.addons if isinstance(c, str) and c.lower() in a.langs), None) for c in codes]
+        if all(o is None for o in owner):
+            return None
+        if any(o is not owner[0] for o in owner):
+            raise ValueError(
+                "one batch cannot mix languages of different add-ons or of the bundle: "
+                f"{sorted(set(map(str, codes)))}; make one call per group"
+            )
+        return owner[0].tts
+
+
+def load_new_langs(onnx_dir: str, base: TextToSpeech, opts, providers):
+    """The bundle's add-on(s): ``None`` when ``onnx_dir`` holds none of :data:`SPEC_FILES` (the usual case), the one
+    add-on when one is present (exactly as before plain Hebrew existed), an :class:`AddonSet` when several are."""
+    addons = [a for a in (_load_one(onnx_dir, f, base, opts, providers) for f in SPEC_FILES) if a is not None]
+    if not addons:
+        return None
+    return addons[0] if len(addons) == 1 else AddonSet(addons)
+
+
+def _load_one(onnx_dir: str, spec_file: str, base: TextToSpeech, opts, providers) -> Optional[NewLangs]:
+    """One add-on, or ``None`` when ``onnx_dir`` has no ``spec_file`` or the add-on cannot be used with this bundle
+    or this version of the package (said in a warning; the bundle's own languages work either way)."""
+    SPEC_FILE = spec_file
     path = os.path.join(onnx_dir, SPEC_FILE)
     if not os.path.exists(path):
         return None
