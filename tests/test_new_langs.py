@@ -417,3 +417,42 @@ class TestChunkScripts(unittest.TestCase):
         from src.blue_onnx import chunk_text
         t = "Hello there. 東京に行きました。This is fine? Yes, it is."
         self.assertEqual(chunk_text(t, max_len=20), chunk_text(t, max_len=20, **TextToSpeech._chunk_opts(None, "en")))
+
+
+class LettersRouteTest(unittest.TestCase):
+    """Letters route (cs el fi hu id nl pl pt ro sk tr uk are character languages; only fr, sv, am, ti go through the G2P program):
+    the real text rules of the add-on (read through the spec, NEWLANG_EU1128=1) fold Turkish capitals (I -> dotless, dotted capital -> i)
+    and write Romanian with one spelling (comma-below -> cedilla), so the runtime ids equal the training ids. Skipped without the rules file
+    (env NEWLANG_TEXTRULES = the folder that holds newlang_norm.py)."""
+
+    RULES = os.path.join(os.environ.get("NEWLANG_TEXTRULES", "/mnt/data/st3blue_1121/textrules"), "newlang_norm.py")
+
+    def setUp(self):
+        if not os.path.exists(self.RULES):
+            self.skipTest("newlang_norm.py not available")
+        root = _bundle()
+        fe = os.path.join(root, "frontend", "new_langs")
+        with open(self.RULES, encoding="utf-8") as f, open(os.path.join(fe, "newlang_norm.py"), "w", encoding="utf-8") as g:
+            g.write(f.read())
+        self.chars = sorted(set(unicodedata.normalize("NFKD", "abcdefghijklmnopqrstuvwxyzışţ")) | {"̧", "̆", "̈"})
+        spec = _spec(root)
+        spec["languages"]["ro"] = {"frontend": "chars", "open_ids": [255, 21, 31, 48], "close_ids": [255, 200, 21, 31, 48]}
+        ch = spec["frontends"]["chars"]
+        ch["normalizer"]["env"] = {"NEWLANG_EU1128": "1"}
+        ch["normalizer"]["files"]["frontend/new_langs/newlang_norm.py"] = _md5(os.path.join(fe, "newlang_norm.py"))
+        ch["char_to_id"] = {**KEEP, **{c: 256 + i for i, c in enumerate(self.chars)}}
+        self.p = NewLangFront(spec, root, BASE, 0)
+
+    def _body(self, ids, k=4, e=5):
+        inv = {v: k_ for k_, v in {**KEEP, **{c: 256 + i for i, c in enumerate(self.chars)}}.items()}
+        return "".join(inv[i] for i in ids[k:-e])
+
+    def test_turkish_capitals(self):
+        for t, want in [("IŞIK hızlı", "ışık hızlı."), ("İstanbul", "istanbul."), ("Işıklar", "ışıklar."), ("İZMİR", "izmir.")]:
+            self.assertEqual(unicodedata.normalize("NFC", self._body(self.p.encode(t, "tr"))), want, t)
+
+    def test_romanian_one_spelling(self):
+        a = self.p.encode("Știința și țara", "ro")
+        b = self.p.encode("Ştiinţa şi ţara", "ro")
+        self.assertEqual(a, b)
+        self.assertNotIn(256 + self.chars.index("̦"), a) if "̦" in self.chars else None

@@ -275,6 +275,11 @@ changes, and the languages the bundle already speaks never touch these files.
     dropped (a warning names it). Japanese is first turned into katakana readings with fugashi and the
     unidic-lite dictionary, as in training; install them with `pip install "blue-onnx[japanese]"`
     (or `pip install fugashi unidic-lite`). Without them Japanese text raises an error saying so.
+    Which language uses which front end is written in `new_langs.json`; the European languages the
+    Supertonic teacher also speaks are read as characters (Czech, Greek, Finnish, Hungarian, Indonesian, Dutch,
+    Polish, Portuguese, Romanian, Slovak, Turkish, Ukrainian), only French and Swedish (and Amharic, Tigrinya)
+    use the G2P program. The text rules fold Turkish capitals (`I` is dotless, dotted capital `I` is `i`) and
+    write Romanian with one spelling (cedilla).
 - **Long text.** Text is cut into chunks no longer than the longest training text of the language
   (`max_chunk_chars`), at sentence ends: `.` `!` `?` and also `。` `！` `？` `؟` `।` `॥`; a long sentence is
   cut after a comma-like mark (`,` `;` `:` `、` `，` `،` `؛`) or a space. Japanese sentences are joined
