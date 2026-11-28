@@ -25,7 +25,7 @@ git clone https://github.com/maxmelichov/BlueTTS.git
 cd BlueTTS
 uv sync
 uv run hf download notmax123/BlueV3-onnx --include "onnx/*" --include "voices/*" --include "frontend/*" --local-dir ./bluev3_onnx
-uv pip install --no-index --find-links ./bluev3_onnx/frontend polyg2p==0.1.0   # G2P for en / de / es / it / ru
+uv pip install --no-index --find-links ./bluev3_onnx/frontend polyg2p==0.2.0   # G2P for en / de / es / it / ru
 ```
 
 Give `--include` once per pattern: with `--include "onnx/*" "voices/*" ...` current `hf` versions skip `onnx/`
