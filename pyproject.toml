@@ -27,6 +27,16 @@ japanese = [
     "fugashi>=1.3",
     "unidic-lite>=1.0.8",
 ]
+# Mandarin and Cantonese in the new-language add-on (front ends shipped in the add-on's folder): jieba MIT, pypinyin MIT,
+# cn2an MIT; ToJyutping BSD-2.
+chinese = [
+    "jieba==0.42.1",
+    "pypinyin==0.55.0",
+    "cn2an==0.5.24",
+]
+cantonese = [
+    "ToJyutping==3.2.0",
+]
 # Hebrew numbers that agree with the counted noun (3 ילדים → שלושה, 3 בנות → שלוש), plus
 # 12-hour clock readings and month-name dates. Pure Python; without it the normalizer
 # falls back to plain cardinals.

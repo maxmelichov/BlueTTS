@@ -14,6 +14,12 @@ or for a language the file does not list, :class:`~blue_onnx.TextToSpeech` runs 
   gets the base model's ids, as for the bundle's languages.
 - ``"chars"``: no G2P. The add-on's text rules (``frontend/new_langs/newlang_norm.py``: numbers read aloud,
   punctuation mapped to the marks the model knows) and then one id per character.
+- ``"zh_ipa"`` / ``"yue_ipa"``: Mandarin and Cantonese through the add-on's own front-end modules (shipped next to the
+  program, checked by md5) and the polyphone readings of ``g2p zh-readings`` / ``yue-readings``; the IPA gets the base
+  model's ids like the ``polyg2p`` route.
+
+Every call of the add-on's program passes ``--data`` with the add-on's data folder (context models, lexicons, packs):
+without it the program silently falls back to its built-in tables and the ids differ from the ones trained on.
 
 A language whose front end this version does not know is left out with a warning, so a later bundle can add front
 ends without breaking this one. :class:`NewLangFront` is the text path; it must give the ids the add-on was
@@ -27,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import unicodedata
 from typing import Callable, Optional, Union
 
@@ -41,7 +48,7 @@ SPEC_FILE = "new_langs.json"
 # ``he_plain.json`` is the plain-Hebrew add-on (Hebrew letters, no nikud, no IPA) under its own code ``hep``.
 SPEC_FILES = (SPEC_FILE, "he_plain.json", "base_adapter.json")
 FORMAT_VERSION = 3
-FRONTENDS = ("chars", "polyg2p", "he_plain", "bundle")
+FRONTENDS = ("chars", "polyg2p", "he_plain", "bundle", "zh_ipa", "yue_ipa")
 
 _HE_MARK = "[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]"   # Hebrew combining marks (cantillation, nikud, U+05AF)
 
@@ -74,18 +81,30 @@ def _md5(path: str) -> str:
     return h.hexdigest()
 
 
-_JA_LET = {'A': 'エー', 'B': 'ビー', 'C': 'シー', 'D': 'ディー', 'E': 'イー', 'F': 'エフ', 'G': 'ジー', 'H': 'エイチ', 'I': 'アイ', 'J': 'ジェー', 'K': 'ケー', 'L': 'エル', 'M': 'エム', 'N': 'エヌ', 'O': 'オー', 'P': 'ピー', 'Q': 'キュー', 'R': 'アール', 'S': 'エス', 'T': 'ティー', 'U': 'ユー', 'V': 'ブイ', 'W': 'ダブリュー', 'X': 'エックス', 'Y': 'ワイ', 'Z': 'ゼット'}  # Latin letters by name
+def _ja_tuple(w) -> tuple:
+    """A MeCab token as the text rules' ``ja_readings`` takes it: (surface, UniDic pron, pos1, pos2, pos3, lemma)."""
+    f = w.feature
+    return (w.surface, getattr(f, "pron", None), getattr(f, "pos1", ""), getattr(f, "pos2", ""), getattr(f, "pos3", ""),
+            getattr(f, "lemma", ""))
 
 
-def _ja_read(w) -> str:
-    """A token's reading, as in training: UniDic ``pron``; a Latin token without one is spelled letter by letter."""
-    p = getattr(w.feature, "pron", None)
-    if p not in (None, "*", ""):
-        return p
-    s = unicodedata.normalize("NFKC", w.surface)
-    if s and s.isascii() and s.isalpha() and (s.isupper() or len(s) <= 2):  # acronyms only
-        return "".join(_JA_LET[c] for c in s.upper())
-    return w.surface
+def _poly_header(path: str) -> dict:
+    """Header of a polyphone model file (``G2PT`` magic, u32 length, JSON): the Japanese surface -> code map and policy."""
+    with open(path, "rb") as f:
+        head = f.read(8)
+        return json.loads(f.read(int.from_bytes(head[4:8], "little")))
+
+
+class _ShimTextVocab:
+    """``data.text_vocab`` for the add-on's shipped front-end modules (``g2p_jzh.py``, ``g2p_yue_nan.py``): the bundle's
+    own vocabulary and IPA normalisation, which are what the training module computes."""
+
+    def __init__(self, char_to_id: dict):
+        self.CHAR_TO_ID = char_to_id
+
+    @staticmethod
+    def normalize_text(text, apply_hebrew_fixes=False, **_):
+        return normalize_ipa(text)
 
 
 class NewLangFront:
@@ -110,10 +129,14 @@ class NewLangFront:
         self.langs = {c: r for c, r in spec["languages"].items() if r.get("frontend", "chars") in FRONTENDS}
         self.chars = spec["frontends"].get("chars", {})
         self.poly = spec["frontends"].get("polyg2p", {})
+        self.fe = spec["frontends"]
         self.char_to_id = {c: int(i) for c, i in self.chars.get("char_to_id", {}).items()}
         self.base_char_to_id, self.pad_id = base_char_to_id, pad_id
         self._norm = None  # the add-on's normalize(text, lang), loaded on the first chars-route text
         self._g2p = None   # path of the add-on's G2P program, checked on the first polyg2p-route text
+        self._nn = None    # the loaded text-rules module
+        self._asia: dict = {}   # shipped zh / yue modules, loaded on first use
+        self._lock = threading.RLock()   # the shipped modules fill their tables lazily, without a lock
         self._warned: set = set()
 
     def _path(self, rel: str) -> str:
@@ -126,20 +149,42 @@ class NewLangFront:
                 raise RuntimeError(f"new-language add-on: {rel} is missing or is not the file the add-on was "
                                    f"trained with ({what}); reinstall the add-on")
 
-    def _normalize(self, text: str, lang: str) -> str:
-        if self._norm is None:
+    def _rules(self):
+        with self._lock:
+            return self._rules_locked()
+
+    def _rules_locked(self):
+        """The add-on's text-rules module. ``normalizer.env`` (e.g. ``NEWLANG_EU1128=1``, the behaviour the add-on was
+        trained with) is set while the module is read: it takes its switches from the environment at import."""
+        if self._nn is None:
             n = self.chars["normalizer"]
             self._check(n["files"], "text rules")
-            spec = importlib.util.spec_from_file_location("blue_onnx_newlang_norm", self._path(n["module"]))
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
+            env = {k: str(v) for k, v in n.get("env", {}).items()}
+            saved = {k: os.environ.get(k) for k in env}
+            os.environ.update(env)
+            try:
+                spec = importlib.util.spec_from_file_location("blue_onnx_newlang_norm", self._path(n["module"]))
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            self._nn = mod
             self._norm = mod.normalize
+        return self._nn
+
+    def _normalize(self, text: str, lang: str) -> str:
+        self._rules()
         return self._norm(text, lang)[0]
 
     def _ja_kana(self, t: str) -> str:
-        """Japanese: kanji/kana -> katakana pronunciation (UniDic ``pron``), as in training. Kanji readings depend on
-        context and the add-on was trained on kana, so raw kanji would be read wrongly. Needs ``fugashi`` and
-        ``unidic-lite`` (MIT; MeCab BSD-3; UniDic-lite under its BSD option): ``pip install fugashi unidic-lite``."""
+        """Japanese: kanji/kana -> katakana pronunciation, as in training: MeCab + UniDic (``unidic-lite``) tokens, the
+        heteronym surfaces of the ``ja-poly`` model take its reading, then the text rules' ``ja_readings`` (numerals and
+        counters, context readings, UniDic ``pron``). Needs ``fugashi`` and ``unidic-lite`` (MIT; MeCab BSD-3;
+        UniDic-lite under its BSD option): ``pip install fugashi unidic-lite``."""
         if getattr(self, "_ja", None) is None:
             try:
                 import fugashi
@@ -151,7 +196,39 @@ class NewLangFront:
             except RuntimeError as e:
                 raise RuntimeError("Japanese: the unidic-lite dictionary could not be loaded; reinstall it: "
                                    "pip install --force-reinstall unidic-lite") from e
-        return "".join(_ja_read(w) for w in self._ja(t))
+        toks = [list(_ja_tuple(w)) for w in self._ja(t)]
+        for k, reading in self._ja_poly_readings(t, toks).items():
+            toks[k][1] = reading
+        return self._rules().ja_readings([tuple(x) for x in toks])
+
+    def _ja_poly_readings(self, t: str, toks: list) -> dict:
+        """{token index: katakana} from the ``ja-poly`` model (``g2p ja-readings``): the surface of each allowed heteronym
+        token is replaced by its code in the model's header, one query per token, and the model's reading is taken where
+        it decided (the header's probability cut is applied by the program)."""
+        cfg = self.chars.get("ja_poly")
+        if not cfg:
+            return {}
+        if "_ja_hdr" not in self.__dict__:
+            self._check({cfg["file"]: cfg["md5"]}, "ja-poly model")
+            h = _poly_header(self._path(cfg["file"]))
+            self._ja_hdr = (h["pu"], set(h["allow"]))
+        pu, allow = self._ja_hdr
+        qs, meta, pos = [], [], 0
+        for k, tk in enumerate(toks):
+            s = tk[0]
+            if s in pu and pu[s] in allow:
+                qs.append(t[:pos] + pu[s] + t[pos + len(s):]); meta.append((k, pos))
+            pos += len(s)
+        if not qs:
+            return {}
+        out = self._run([self._program(), "ja-readings", "--data", self._data()], "\n".join(qs) + "\n").split("\n")
+        res = {}
+        for (k, p), line in zip(meta, out):
+            for item in line.split():
+                i, _, cls = item.partition(":")
+                if i == str(p) and cls.count(":") >= 2:      # "<i>:ja:<surface>:<reading>"
+                    res[k] = cls.split(":")[2]
+        return res
 
     def clean(self, text: str, lang: str) -> str:
         c = self.chars
@@ -170,22 +247,114 @@ class NewLangFront:
         t = " ".join(t.split())
         return t if t[-1:] in c.get("terminal_marks", ".!?") else t + c.get("append_terminal", ".")
 
-    def ipa(self, text: str, lang: str) -> str:
+    def _program(self) -> str:
         if self._g2p is None:
             self._check({self.poly["binary"]: self.poly["md5"]}, "polyg2p build")
+            self._check(self.poly.get("data_files", {}), "polyg2p data")
             self._g2p = self._path(self.poly["binary"])
             if not os.access(self._g2p, os.X_OK):  # a download does not keep the executable bit
                 os.chmod(self._g2p, os.stat(self._g2p).st_mode | 0o111)
+        return self._g2p
+
+    def _data(self) -> str:
+        if not self.poly.get("data"):
+            raise RuntimeError("new-language add-on: its polyg2p program has no data folder in new_langs.json; reinstall the add-on")
+        return self._path(self.poly["data"])
+
+    @staticmethod
+    def _run(cmd: list, text: str) -> str:
+        return subprocess.run(cmd, input=text, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+
+    def ipa(self, text: str, lang: str) -> str:
         line = " ".join(str(text).split())
-        out = subprocess.run([self._g2p, lang], input=line + "\n", capture_output=True, text=True, encoding="utf-8",
-                             check=True).stdout
-        return out.split("\n")[0]
+        return self._run([self._program(), lang, "--data", self._data()], line + "\n").split("\n")[0]
+
+    # ---- Mandarin / Cantonese: the add-on's own front-end modules (frontends.zh_ipa / yue_ipa) -------------------------
+    def _asia_module(self, key: str):
+        """Load a shipped module (md5-checked) with ``data.text_vocab`` bound to the bundle's vocabulary and IPA rules."""
+        with self._lock:
+            return self._asia_module_locked(key)
+
+    def _asia_module_locked(self, key: str):
+        if key not in self._asia:
+            cfg = self.fe[key]
+            self._check(cfg["files"], f"{key} front end")
+            shim, saved = _ShimTextVocab(self.base_char_to_id), {k: sys.modules.get(k) for k in ("data", "data.text_vocab")}
+            import types
+            pkg = types.ModuleType("data"); pkg.__path__ = []; pkg.text_vocab = shim
+            sys.modules["data"], sys.modules["data.text_vocab"] = pkg, shim
+            try:
+                spec = importlib.util.spec_from_file_location(f"blue_onnx_{key}", self._path(cfg["module"]))
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        sys.modules.pop(k, None)
+                    else:
+                        sys.modules[k] = v
+            mod._text_vocab_shim = shim      # the module's functions import it lazily (yue_ipa)
+            if hasattr(mod, "_lex_init"):
+                mod._lex_init()              # tables filled here, once, not racily on the first two texts
+            self._asia[key] = mod
+        return self._asia[key]
+
+    def _readings(self, kind: str, text: str) -> dict:
+        """{character index: reading} of ``g2p <kind>-readings`` (zh, yue) for one line."""
+        out = self._run([self._program(), f"{kind}-readings", "--data", self._data()], text.replace("\n", " ") + "\n")
+        res = {}
+        for item in out.split("\n")[0].split():
+            i, _, r = item.partition(":")
+            res[int(i)] = r
+        return res
+
+    def zh_ipa(self, text: str) -> str:
+        """Mandarin: the shipped ``g2p_jzh`` front end with the keyword rules of ``frontends.zh_ipa.rules_off`` switched off and,
+        when ``poly_chars`` is set, the ``zh-poly`` readings for those characters (为 地): the front end the labels were made with."""
+        g = self._asia_module("zh_ipa")
+        if "_zh_ready" not in self.__dict__:
+            g._ZOFF.clear(); g._ZOFF.update(self.fe["zh_ipa"]["rules_off"]); self._zh_ready = True
+        chars = self.fe["zh_ipa"].get("poly_chars", "")
+        rd = {}
+        if chars:
+            pre = g._prep_text(text)
+            rd = {i: r for i, r in self._readings("zh", pre).items() if i < len(pre) and pre[i] in chars}
+        return g.zh_ipa(text, variant="cn", readings=rd)
+
+    def yue_ipa(self, text: str) -> str:
+        """Cantonese: the shipped ``g2p_yue_nan`` front end (ToJyutping), with the ``yue-poly`` reading wherever the model
+        knows the character and differs from ToJyutping's."""
+        import ToJyutping
+        g = self._asia_module("yue_ipa")
+        nfkc = unicodedata.normalize("NFKC", text).replace("\n", " ")
+        rd = self._readings("yue", nfkc)
+        orig = ToJyutping.get_jyutping_list
+
+        def patched(t):
+            lst = orig(t)
+            if not rd or t != nfkc or len(lst) != len(t):
+                return lst
+            return [(ch, rd[i]) if i in rd and jp and rd[i] != jp else (ch, jp) for i, (ch, jp) in enumerate(lst)]
+
+        ToJyutping.get_jyutping_list = patched
+        try:
+            return g.yue_ipa(text)[0]
+        finally:
+            ToJyutping.get_jyutping_list = orig
 
     def encode(self, text: str, lang: str) -> list:
         lang = lang.lower()
         row = self.langs[lang]
-        if row.get("frontend", "chars") == "polyg2p":
-            ipa = normalize_ipa(self.ipa(text, lang), lang=lang)
+        fe = row.get("frontend", "chars")
+        if fe in ("polyg2p", "zh_ipa", "yue_ipa"):
+            if fe == "polyg2p":
+                if row.get("text_rules"):    # the language's training text went through the text rules before the program
+                    text = self._normalize(str(text), lang)
+                ipa = normalize_ipa(self.ipa(text, lang), lang=lang)
+            else:
+                ipa = normalize_ipa(self.zh_ipa(str(text)) if fe == "zh_ipa" else self.yue_ipa(str(text)), lang=lang)
+            for a_, b_ in row.get("ipa_fold", {}).items():   # vocabulary folds applied to the training labels (el ';' -> '?')
+                ipa = ipa.replace(a_, b_)
             unknown = {c for c in ipa if c not in self.base_char_to_id}
             ids = [self.base_char_to_id.get(c, self.pad_id) for c in ipa]   # as the bundle's own languages
         else:
@@ -199,8 +368,9 @@ class NewLangFront:
 
     def max_chunk_chars(self, lang: str) -> int:
         row = self.langs[lang.lower()]
-        fe = self.poly if row.get("frontend", "chars") == "polyg2p" else self.chars
-        return int(row.get("max_chunk_chars", fe.get("max_chunk_chars", 300)))
+        kind = row.get("frontend", "chars")
+        fe = self.poly if kind == "polyg2p" else self.fe.get(kind, {}) if kind in ("zh_ipa", "yue_ipa") else self.chars
+        return int(row.get("max_chunk_chars", fe.get("max_chunk_chars", self.poly.get("max_chunk_chars", 300))))
 
     def __call__(self, text_list: list, lang_list: list, *_unused) -> tuple:
         encoded = [np.array(self.encode(t, lg), dtype=np.int64) for t, lg in zip(text_list, lang_list)]

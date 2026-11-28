@@ -33,8 +33,14 @@ def normalize(text, lang):
     return text.replace('"', " ").replace("\u2013", ","), []
 '''
 G2P = '''#!/bin/sh
-# a stand-in for the add-on's G2P program: one line in, one line out
+# a stand-in for the add-on's G2P program: one line in, one line out; refuses to run without --data (the real program
+# silently falls back to built-in tables then)
+[ "$2" = "--data" ] && [ -d "$3" ] || { echo "no --data" >&2; exit 3; }
 read line; echo "$1:$line" | tr 'A-Z' 'a-z'
+'''
+NORM += '''
+def ja_readings(tokens):
+    return "".join(t[1] if t[1] not in (None, "*", "") else t[0] for t in tokens)
 '''
 BASE = {c: 20 + i for i, c in enumerate("abcdefghijklmnopqrstuvwxyz")}
 BASE.update(KEEP)
@@ -50,6 +56,7 @@ def _bundle():
     fe = os.path.join(root, "frontend", "new_langs")
     os.makedirs(fe)
     os.makedirs(os.path.join(root, "onnx"))
+    os.makedirs(os.path.join(fe, "g2p_data"))
     with open(os.path.join(fe, "newlang_norm.py"), "w", encoding="utf-8") as f:
         f.write(NORM)
     with open(os.path.join(fe, "g2p"), "w", encoding="utf-8") as f:
@@ -77,7 +84,8 @@ def _spec(root=None, **over):
                 "terminal_marks": ".!?", "append_terminal": ".", "unknown": "drop", "max_chunk_chars": 60,
                 "char_to_id": {**KEEP, **{c: 256 + i for i, c in enumerate(CHARS)}},
             },
-            "polyg2p": {"binary": "frontend/new_langs/g2p", "md5": _md5(os.path.join(fe, "g2p")), "max_chunk_chars": 60},
+            "polyg2p": {"binary": "frontend/new_langs/g2p", "md5": _md5(os.path.join(fe, "g2p")), "max_chunk_chars": 60,
+                        "data": "frontend/new_langs/g2p_data"},
         },
     }
     spec.update(over)
@@ -201,8 +209,7 @@ class TestFront(unittest.TestCase):
             self.skipTest("fugashi not installed (pip install fugashi unidic-lite)")
         t = self.p._normalize("東京に行きます", "ja")
         self.assertEqual(self.p._ja_kana(t), "トーキョーニイキマス")
-        self.assertEqual(self.p._ja_kana("PCとTV"), "ピーシートティーブイ")       # acronyms by letter name
-        self.assertEqual(self.p._ja_kana("iPhone"), "iPhone")                      # other Latin words unchanged
+        # acronyms by letter name and counters are the text rules' ja_readings (tested with the rules, not with this stand-in)
         with mock.patch.object(self.p, "_ja_kana", side_effect=lambda s: "KANA") as k:
             self.p.clean("東京", "ja"); self.p.clean("Merhaba", "tr")
         self.assertEqual(k.call_count, 1)
@@ -215,6 +222,20 @@ class TestFront(unittest.TestCase):
         for t in ["Bonjour  le monde", "ça va?", "un, deux"]:
             self.assertEqual(self.p.encode(t, "fr"), _reference_poly_ids(t, "fr"), t)
         self.assertEqual(self.p.ipa("Un  Deux", "FR".lower()), "fr:un deux")
+
+    def test_program_always_gets_the_data_folder(self):
+        """Without --data the program drops its context models and lexicons: the stand-in fails then."""
+        self.assertEqual(self.p.ipa("Un", "fr"), "fr:un")
+        del self.p.poly["data"]
+        with self.assertRaises(RuntimeError):
+            self.p.ipa("Un", "fr")
+
+    def test_normalizer_env_is_set_while_the_rules_are_read(self):
+        self.spec["frontends"]["chars"]["normalizer"]["env"] = {"NEWLANG_TEST_FLAG": "1"}
+        p = NewLangFront(self.spec, self.spec["_root"], BASE, 0)
+        self.assertNotIn("NEWLANG_TEST_FLAG", os.environ)
+        p._rules()
+        self.assertNotIn("NEWLANG_TEST_FLAG", os.environ)      # restored after the import
 
     def test_front_end_files_are_checked(self):
         with open(os.path.join(self.spec["_root"], "frontend", "new_langs", "newlang_norm.py"), "a") as f:
