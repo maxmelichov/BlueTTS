@@ -24,13 +24,14 @@
 git clone https://github.com/maxmelichov/BlueTTS.git
 cd BlueTTS
 uv sync
-uv run hf download notmax123/BlueV3-onnx --include "onnx/*" --include "voices/*" --include "frontend/*" --local-dir ./bluev3_onnx
+uv run python -c "from huggingface_hub import snapshot_download as d; d('notmax123/BlueV3-onnx', allow_patterns=['onnx/*', 'voices/*', 'frontend/*'], local_dir='bluev3_onnx')"
 uv pip install --no-index --find-links ./bluev3_onnx/frontend polyg2p==0.1.0   # G2P for en / de / es / it / ru
 ```
 
-Give `--include` once per pattern: with `--include "onnx/*" "voices/*" ...` current `hf` versions skip `onnx/`
-without an error. The bundle has polyg2p wheels for Linux x86-64 (glibc >= 2.34), macOS (Apple Silicon and Intel) and Windows x86-64;
-the command above picks the one for your machine.
+The download is a Python call rather than `hf download --include "voices/*"` because on Windows `hf` expands
+`voices/*` against this repository's own `voices/` folder, so run here it fetches the voices and nothing else
+(no `onnx/`, no `frontend/`, and then no polyg2p wheel to install). The bundle has polyg2p wheels for Linux x86-64
+(glibc >= 2.34), macOS (Apple Silicon and Intel) and Windows x86-64; the install line picks the one for your machine.
 
 ```python
 import soundfile as sf
@@ -54,7 +55,7 @@ samples, sr = tts.synthesize("Welcome, everyone. <es>Bienvenidos a la presentaci
 
 Hebrew grapheme-to-phoneme is [RenikudPlus](https://github.com/maxmelichov/RenikudPlus), with the
 weights shipped in the bundle (`frontend/renikud/model.onnx`); English, German, Spanish, Italian
-and Russian use polyg2p (wheels in the bundle: Linux x86-64 and macOS); Yiddish uses the bundle's
+and Russian use polyg2p (wheels in the bundle: Linux x86-64, macOS and Windows x86-64); Yiddish uses the bundle's
 `frontend/yi`. The bundle runs on `blue_onnx`; `blue_trt` does not
 read it yet. Details: [Release bundles](src/blue_onnx/README.md#release-bundles).
 
@@ -200,8 +201,8 @@ Optional extras are documented per use case: [accelerators](src/blue_onnx/README
 server shared by [@MaximS](https://github.com/MaximS) in [#22](https://github.com/maxmelichov/BlueTTS/issues/22).
 
 ```bash
-uv sync --extra server              # fastapi + uvicorn; mp3 / opus / aac also need ffmpeg on PATH
-uv run hf download notmax123/BlueV3-onnx --include "onnx/*" --include "voices/*" --include "frontend/*" --local-dir ./bluev3_onnx
+uv sync --extra server              # fastapi + uvicorn; aac needs ffmpeg on PATH, mp3 / opus too unless soundfile writes them (it does on Windows)
+uv run python -c "from huggingface_hub import snapshot_download as d; d('notmax123/BlueV3-onnx', allow_patterns=['onnx/*', 'voices/*', 'frontend/*'], local_dir='bluev3_onnx')"
 uv run python examples/openai_server.py --bundle bluev3_onnx --host 0.0.0.0 --port 8000
 ```
 

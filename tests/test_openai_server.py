@@ -173,6 +173,9 @@ class TestOpenAIServer(unittest.TestCase):
     def test_encoded_formats_when_available(self):
         enc = self.srv.detect_encoders()
         self.setUp(encoders=enc)
+        # A rate the codecs take (MP3 and Opus refuse the fake's 1000 Hz). It matters where libsndfile does the
+        # encoding instead of ffmpeg, as on Windows, whose soundfile wheel writes MP3 and Opus.
+        self.engine.sample_rate = 24000
         magic = {"mp3": (b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"), "flac": (b"fLaC",),
                  "opus": (b"OggS",), "aac": (b"\xff\xf1", b"\xff\xf9")}
         for fmt, heads in magic.items():
