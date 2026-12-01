@@ -8,7 +8,6 @@ requires-python = ">=3.12"
 dependencies = [
     "numpy",
     "num2words",
-    "librosa",
     # 1.27-1.29: the Yiddish front end's context model reads differently on 1.24 and from 1.30 on
     "onnxruntime>=1.27,<1.30",
     "soundfile",
@@ -16,8 +15,8 @@ dependencies = [
     "renikud-plus",
     "phonemizer-fork>=3.3.2",
     "espeakng-loader>=0.2.4",
+    # onnxruntime.quantization (the int8 vector estimator, default on x86 and ARM Linux) imports onnx
     "onnx>=1.20.1",
-    "onnxslim>=0.1.90",
 ]
 
 [project.urls]
@@ -45,6 +44,12 @@ openvino = [
 gpu = [
     "onnxruntime-gpu>=1.24.0",
 ]
+# Voice cloning with a blue-onnx-v2 bundle (blue_onnx.style.VoiceStyleExtractor: stft, mel filters, resampling).
+# BlueV3 bundles clone with reference_encoder.onnx and numpy only. Kept out of the core install because librosa
+# pulls in numba + llvmlite (large native packages; llvmlite has no wheels for some platforms).
+clone = [
+    "librosa",
+]
 # OpenAI-compatible HTTP server (examples/openai_server.py). mp3 / opus / aac output also need ffmpeg on PATH.
 server = [
     "fastapi>=0.110",
@@ -58,7 +63,7 @@ tensorrt = [
 export = [
     "bluecodec",
     "onnx>=1.17.0",
-    "onnxslim>=0.1.0",
+    "onnxslim>=0.1.90",
     "safetensors>=0.4.0",
     "torch>=2.1.0",
     "torchaudio>=2.1.0",
