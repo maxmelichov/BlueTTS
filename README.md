@@ -29,9 +29,8 @@ uv pip install --no-index --find-links ./bluev3_onnx/frontend polyg2p==0.1.0   #
 ```
 
 Give `--include` once per pattern: with `--include "onnx/*" "voices/*" ...` current `hf` versions skip `onnx/`
-without an error. The bundle has polyg2p wheels for Linux x86-64 (glibc >= 2.34) and macOS (Apple Silicon and Intel); the command
-above picks the one for your machine. There is no Windows wheel yet: there, Hebrew and Yiddish work, and English,
-German, Spanish, Italian and Russian raise `RuntimeError: This release bundle needs polyg2p`.
+without an error. The bundle has polyg2p wheels for Linux x86-64 (glibc >= 2.34), macOS (Apple Silicon and Intel) and Windows x86-64;
+the command above picks the one for your machine.
 
 ```python
 import soundfile as sf
