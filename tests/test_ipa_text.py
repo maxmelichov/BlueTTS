@@ -11,7 +11,7 @@ from src.blue_onnx.ipa_text import (
     tag_latin_runs,
 )
 
-VOCAB = json.loads((Path(__file__).resolve().parents[1] / "src/blue_onnx/vocab.json").read_text())["char_to_id"]
+VOCAB = json.loads((Path(__file__).resolve().parents[1] / "src/blue_onnx/vocab.json").read_text(encoding="utf-8"))["char_to_id"]
 
 
 class TestNormalizeIpa(unittest.TestCase):
