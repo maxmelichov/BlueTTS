@@ -31,7 +31,7 @@ uv pip install --no-index --find-links ./bluev3_onnx/frontend polyg2p==0.1.0   #
 The download is a Python call rather than `hf download --include "voices/*"` because on Windows `hf` expands
 `voices/*` against this repository's own `voices/` folder, so run here it fetches the voices and nothing else
 (no `onnx/`, no `frontend/`, and then no polyg2p wheel to install). The bundle has polyg2p wheels for Linux x86-64
-(glibc >= 2.34), macOS (Apple Silicon and Intel) and Windows x86-64; the install line picks the one for your machine.
+(glibc >= 2.34) and ARM64 (glibc >= 2.17), macOS (Apple Silicon and Intel) and Windows x86-64; the install line picks the one for your machine.
 
 ```python
 import soundfile as sf
@@ -55,7 +55,7 @@ samples, sr = tts.synthesize("Welcome, everyone. <es>Bienvenidos a la presentaci
 
 Hebrew grapheme-to-phoneme is [RenikudPlus](https://github.com/maxmelichov/RenikudPlus), with the
 weights shipped in the bundle (`frontend/renikud/model.onnx`); English, German, Spanish, Italian
-and Russian use polyg2p (wheels in the bundle: Linux x86-64, macOS and Windows x86-64); Yiddish uses the bundle's
+and Russian use polyg2p (wheels in the bundle: Linux x86-64 and ARM64, macOS and Windows x86-64); Yiddish uses the bundle's
 `frontend/yi`. The bundle runs on `blue_onnx`; `blue_trt` does not
 read it yet. Details: [Release bundles](src/blue_onnx/README.md#release-bundles).
 
