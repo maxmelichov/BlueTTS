@@ -25,13 +25,12 @@ git clone https://github.com/maxmelichov/BlueTTS.git
 cd BlueTTS
 uv sync
 uv run python -c "from huggingface_hub import snapshot_download as d; d('notmax123/BlueV3-onnx', allow_patterns=['onnx/*', 'voices/*', 'frontend/*'], local_dir='bluev3_onnx')"
-uv pip install --no-index --find-links ./bluev3_onnx/frontend polyg2p==0.1.0   # G2P for en / de / es / it / ru
 ```
 
 The download is a Python call rather than `hf download --include "voices/*"` because on Windows `hf` expands
 `voices/*` against this repository's own `voices/` folder, so run here it fetches the voices and nothing else
-(no `onnx/`, no `frontend/`, and then no polyg2p wheel to install). The bundle has polyg2p wheels for Linux x86-64
-(glibc >= 2.34) and ARM64 (glibc >= 2.17), macOS (Apple Silicon and Intel) and Windows x86-64; the install line picks the one for your machine.
+(no `onnx/`, no `frontend/`). polyg2p, the G2P for English, German, Spanish, Italian and Russian, installs
+with `uv sync` from PyPI, with wheels for Linux x86-64 and ARM64, macOS and Windows x64.
 
 ```python
 import soundfile as sf
@@ -55,7 +54,7 @@ samples, sr = tts.synthesize("Welcome, everyone. <es>Bienvenidos a la presentaci
 
 Hebrew grapheme-to-phoneme is [RenikudPlus](https://github.com/maxmelichov/RenikudPlus), with the
 weights shipped in the bundle (`frontend/renikud/model.onnx`); English, German, Spanish, Italian
-and Russian use polyg2p (wheels in the bundle: Linux x86-64 and ARM64, macOS and Windows x86-64); Yiddish uses the bundle's
+and Russian use polyg2p (installed from PyPI with blue-onnx); Yiddish uses the bundle's
 `frontend/yi`. The bundle runs on `blue_onnx`; `blue_trt` does not
 read it yet. Details: [Release bundles](src/blue_onnx/README.md#release-bundles).
 

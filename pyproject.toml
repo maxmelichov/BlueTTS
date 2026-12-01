@@ -1,6 +1,6 @@
 [project]
 name = "blue-onnx"
-version = "3.0.1"
+version = "3.1.0"
 description = "Multilingual text-to-speech inference using ONNX and TensorRT"
 license = "MIT"
 readme = "README.md"
@@ -15,6 +15,8 @@ dependencies = [
     "renikud-plus",
     "phonemizer-fork>=3.3.2",
     "espeakng-loader>=0.2.4",
+    # G2P for en / de / es / it / ru: wheels for Linux x86-64 and ARM64, macOS and Windows on PyPI
+    "polyg2p==0.1.0",
     # onnxruntime.quantization (the int8 vector estimator, default on x86 and ARM Linux) imports onnx
     "onnx>=1.20.1",
 ]
