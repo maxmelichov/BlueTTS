@@ -241,9 +241,10 @@ def wav_header(sample_rate: int, n_bytes: Optional[int]) -> bytes:
 def resample(audio: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
     if sr_in == sr_out or audio.size == 0:
         return audio
-    import librosa
+    # numpy windowed-sinc resampler from the package: keeps the server free of librosa (and numba / llvmlite)
+    from src.blue_onnx.style import _resample_training
 
-    return librosa.resample(audio, orig_sr=sr_in, target_sr=sr_out).astype(np.float32)
+    return _resample_training(audio, sr_in, sr_out)
 
 
 def _sf_supports(fmt: str, subtype: Optional[str] = None) -> bool:

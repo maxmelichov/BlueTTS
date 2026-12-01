@@ -144,18 +144,19 @@ source = { editable = "." }
 dependencies = [
     { name = "espeakng-loader" },
     { name = "huggingface-hub" },
-    { name = "librosa" },
     { name = "num2words" },
     { name = "numpy" },
     { name = "onnx" },
     { name = "onnxruntime" },
-    { name = "onnxslim" },
     { name = "phonemizer-fork" },
     { name = "renikud-plus" },
     { name = "soundfile" },
 ]
 
 [package.optional-dependencies]
+clone = [
+    { name = "librosa" },
+]
 export = [
     { name = "bluecodec" },
     { name = "onnx" },
@@ -195,7 +196,7 @@ requires-dist = [
     { name = "hebrew-num2words", marker = "extra == 'hebrew'", specifier = ">=0.1.0" },
     { name = "httpx", marker = "extra == 'server'" },
     { name = "huggingface-hub", specifier = ">=0.26.0" },
-    { name = "librosa" },
+    { name = "librosa", marker = "extra == 'clone'" },
     { name = "num2words" },
     { name = "numpy" },
     { name = "onnx", specifier = ">=1.20.1" },
@@ -203,8 +204,7 @@ requires-dist = [
     { name = "onnxruntime", specifier = ">=1.27,<1.30" },
     { name = "onnxruntime-gpu", marker = "extra == 'gpu'", specifier = ">=1.24.0" },
     { name = "onnxruntime-openvino", marker = "extra == 'openvino'", specifier = ">=1.24.0" },
-    { name = "onnxslim", specifier = ">=0.1.90" },
-    { name = "onnxslim", marker = "extra == 'export'", specifier = ">=0.1.0" },
+    { name = "onnxslim", marker = "extra == 'export'", specifier = ">=0.1.90" },
     { name = "phonemizer-fork", specifier = ">=3.3.2" },
     { name = "renikud-plus" },
     { name = "safetensors", marker = "extra == 'export'", specifier = ">=0.4.0" },
@@ -214,7 +214,7 @@ requires-dist = [
     { name = "torchaudio", marker = "extra == 'export'", specifier = ">=2.1.0" },
     { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.29" },
 ]
-provides-extras = ["hebrew", "openvino", "gpu", "server", "tensorrt", "export"]
+provides-extras = ["hebrew", "openvino", "gpu", "clone", "server", "tensorrt", "export"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "ruff" }]

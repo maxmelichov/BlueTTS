@@ -92,7 +92,9 @@ Clips under 1 s raise `ValueError`. The result carries the bundle's model tag
 (`"model": "bluev3-702000"`). `BlueTTS(ref_wav=...)` and `BlueTTS.voice_from_wav(...)` wrap this.
 
 With `notmax123/blue-onnx-v2` (`onnx_dir="onnx_models"`), the v2 graphs `codec_encoder`,
-`style_encoder` and `duration_style_encoder` are used instead (pass `config="onnx_models/tts.json"`).
+`style_encoder` and `duration_style_encoder` are used instead (pass `config="onnx_models/tts.json"`). That path
+computes spectrograms with librosa, which is not part of the core install: add the `clone` extra
+(`uv sync --extra clone` / `pip install "blue-onnx[clone]"`). BlueV3 cloning needs only numpy and ONNX Runtime.
 
 ## Text normalization
 

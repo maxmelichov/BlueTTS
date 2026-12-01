@@ -6,7 +6,6 @@ import math
 import os
 from typing import Any
 
-import librosa
 import numpy as np
 import onnxruntime as ort
 import soundfile as sf
@@ -65,10 +64,24 @@ def _load_config(config: str | dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _librosa():
+    """librosa, imported on first use: only the blue-onnx-v2 style extractor (:class:`VoiceStyleExtractor`)
+    needs it. BlueV3 cloning (``reference_encoder.onnx``) and plain synthesis run without it."""
+    try:
+        import librosa
+    except ModuleNotFoundError as e:
+        raise ModuleNotFoundError(
+            "Voice cloning with a blue-onnx-v2 bundle needs librosa: pip install \"blue-onnx[clone]\" "
+            "(or `uv sync --extra clone` in a checkout). BlueV3 bundles clone without it."
+        ) from e
+    return librosa
+
+
 def _read_wav_mono(path: str, sample_rate: int, res_type: str = "kaiser_best") -> np.ndarray:
     wav, sr = sf.read(path, always_2d=True, dtype="float32")
     wav = wav.mean(axis=1)
     if int(sr) != int(sample_rate):
+        librosa = _librosa()
         try:
             wav = librosa.resample(wav, orig_sr=int(sr), target_sr=int(sample_rate), res_type=res_type)
         except ModuleNotFoundError:   # "kaiser_best" needs the optional resampy package; soxr ships with librosa
@@ -102,6 +115,7 @@ def _resample_training(wav: np.ndarray, orig_sr: int, new_sr: int, lowpass_filte
 
 
 def _linear_mel_features(wav: np.ndarray, *, sample_rate: int, n_fft: int, win_length: int, hop_length: int, n_mels: int) -> np.ndarray:
+    librosa = _librosa()
     spec = np.abs(
         librosa.stft(
             wav,
@@ -149,7 +163,8 @@ def _session(path: str, providers: list[str] | None = None) -> ort.InferenceSess
 
 
 class VoiceStyleExtractor:
-    """Extract ``Style`` from a WAV using only ONNX Runtime, soundfile, librosa, and numpy."""
+    """Extract ``Style`` from a WAV using only ONNX Runtime, soundfile, librosa, and numpy (blue-onnx-v2 bundles;
+    needs the ``clone`` extra)."""
 
     def __init__(
         self,
@@ -161,6 +176,7 @@ class VoiceStyleExtractor:
         style_encoder: str | None = None,
         duration_style_encoder: str | None = None,
     ):
+        _librosa()   # fail before loading three graphs when the clone extra is missing
         self.onnx_dir = onnx_dir
         self.cfg = _load_config(config)
         self.codec_encoder = _session(codec_encoder or os.path.join(onnx_dir, "codec_encoder.onnx"), providers)

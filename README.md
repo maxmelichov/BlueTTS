@@ -74,7 +74,8 @@ tts.voice_from_wav("my_voice.wav", save_json="my_voice.json")   # keep it: BlueT
 Full script: [`examples/zero_shot.py`](examples/zero_shot.py). Any sample rate and channel count works (the clip
 is mixed to mono and resampled the way the model was trained); only about the first 9 s are read. A voice works
 only with the bundle it was made from: voices of `exports/export_new_voice.py` and of blue-onnx-v2 are the v2
-architecture and do not work with BlueV3.
+architecture and do not work with BlueV3. Cloning with a blue-onnx-v2 bundle also needs the `clone` extra
+(`uv sync --extra clone` / `pip install "blue-onnx[clone]"`, for librosa); BlueV3 cloning works with the core install.
 
 ### Voice cloning tips
 
@@ -184,6 +185,10 @@ Tuning, if you need it:
 
 Requires **Python 3.12+** and [uv](https://docs.astral.sh/uv/).
 
+**Supported platforms:** Linux x86-64 and aarch64, macOS 14+ on Apple Silicon, Windows x64. Every dependency
+installs from a prebuilt wheel there, so nothing is compiled. Intel Macs are not supported: ONNX Runtime
+(1.27-1.29, which the package needs) publishes no macOS x86-64 wheels.
+
 ```bash
 git clone https://github.com/maxmelichov/BlueTTS.git
 cd BlueTTS
@@ -191,8 +196,9 @@ uv sync
 ```
 
 Optional extras are documented per use case: [accelerators](src/blue_onnx/README.md#accelerators)
-(OpenVINO, CUDA), [`--extra export`](exports/README.md) for voice/ONNX export, and
-[`--extra tensorrt`](exports/README.md#build-tensorrt-engines).
+(OpenVINO, CUDA), [`--extra export`](exports/README.md) for voice/ONNX export,
+[`--extra tensorrt`](exports/README.md#build-tensorrt-engines), [`--extra server`](#openai-compatible-server), and
+`--extra clone` for [voice cloning](#voice-cloning) with a blue-onnx-v2 bundle.
 
 ## OpenAI-compatible server
 
