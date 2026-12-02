@@ -139,7 +139,7 @@ wheels = [
 
 [[package]]
 name = "blue-onnx"
-version = "3.0.1"
+version = "3.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "espeakng-loader" },
@@ -149,6 +149,7 @@ dependencies = [
     { name = "onnx" },
     { name = "onnxruntime" },
     { name = "phonemizer-fork" },
+    { name = "polyg2p" },
     { name = "renikud-plus" },
     { name = "soundfile" },
 ]
@@ -206,6 +207,7 @@ requires-dist = [
     { name = "onnxruntime-openvino", marker = "extra == 'openvino'", specifier = ">=1.24.0" },
     { name = "onnxslim", marker = "extra == 'export'", specifier = ">=0.1.90" },
     { name = "phonemizer-fork", specifier = ">=3.3.2" },
+    { name = "polyg2p", specifier = "==0.1.0" },
     { name = "renikud-plus" },
     { name = "safetensors", marker = "extra == 'export'", specifier = ">=0.4.0" },
     { name = "soundfile" },
@@ -1488,6 +1490,19 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/9f/4a/0883b8e3802965322523f0b200ecf33d31f10991d0401162f4b23c698b42/platformdirs-4.9.6.tar.gz", hash = "sha256:3bfa75b0ad0db84096ae777218481852c0ebc6c727b3168c1b9e0118e458cf0a", size = 29400, upload-time = "2026-04-09T00:04:10.812Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/75/a6/a0a304dc33b49145b21f4808d763822111e67d1c3a32b524a1baf947b6e1/platformdirs-4.9.6-py3-none-any.whl", hash = "sha256:e61adb1d5e5cb3441b4b7710bea7e4c12250ca49439228cc1021c00dcfac0917", size = 21348, upload-time = "2026-04-09T00:04:09.463Z" },
+]
+
+[[package]]
+name = "polyg2p"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d6/d2/2cccb816329fa7b9a12ad9b21903f3e5c5196421d6f41d85e11ece911b0a/polyg2p-0.1.0.tar.gz", hash = "sha256:ff0e775e47548272b2ee62d4c79632fe0afbc8d6eddc63578d4b3c5085e65aad", size = 2270475, upload-time = "2026-12-02T11:02:24.123Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/77/82/b936db62983210bfa5b827db71b04ea666e30d4af0ca56a1d9cbaff6c395/polyg2p-0.1.0-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:1f6add2a4acc40cdae1e4236d7176b7f852b0fe2043301f5ffee897b20ef2a6a", size = 2820403, upload-time = "2026-12-02T11:02:16.348Z" },
+    { url = "https://files.pythonhosted.org/packages/dc/71/7c562bc9294ace64ee3d2ee7359f3d4924abad4df35767533a2580ae83d7/polyg2p-0.1.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:5e51041ea8724383444fa007b596cadacddde973e78b7aeba3096cbc3db8a7df", size = 2810470, upload-time = "2026-12-02T11:02:17.839Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/49/b4b0f367c51119e0cfa22c038e562ee204af9cfd5232d70be5f00535c551/polyg2p-0.1.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:8b57d453510aa4f9cc448e84b1628a71a2c971318e178a9c9e2b9f8e471074fe", size = 2835577, upload-time = "2026-12-02T11:02:19.72Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/04/56a06814d592edece49e34fe9654ec033d84c15efdcb5603bd1da9f9df60/polyg2p-0.1.0-cp39-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:c32261120e83ed4d84cef433ae8bbb4cdab40e6e835eeea6483a0423c5193e37", size = 2933452, upload-time = "2026-12-02T11:02:21.032Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/c4/8cf74f76d8fe634737e1296a67878afcc95e7a9690e82575d11fcb6896ed/polyg2p-0.1.0-cp39-abi3-win_amd64.whl", hash = "sha256:377b6feae89cd5219789fba6a5f7b4ab8b981e1c3d07473a33c62f1bea665add", size = 2771785, upload-time = "2026-12-02T11:02:22.469Z" },
 ]
 
 [[package]]
