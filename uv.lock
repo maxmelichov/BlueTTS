@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 2
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.13'",
@@ -143,6 +143,7 @@ version = "3.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "espeakng-loader" },
+    { name = "heb-tts-normalizer" },
     { name = "huggingface-hub" },
     { name = "num2words" },
     { name = "numpy" },
@@ -150,6 +151,7 @@ dependencies = [
     { name = "onnxruntime" },
     { name = "phonemizer-fork" },
     { name = "polyg2p" },
+    { name = "regex" },
     { name = "renikud-plus" },
     { name = "soundfile" },
 ]
@@ -194,6 +196,7 @@ requires-dist = [
     { name = "bluecodec", marker = "extra == 'export'", git = "https://github.com/maxmelichov/blue-codec.git" },
     { name = "espeakng-loader", specifier = ">=0.2.4" },
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.110" },
+    { name = "heb-tts-normalizer", specifier = "==0.2.0" },
     { name = "hebrew-num2words", marker = "extra == 'hebrew'", specifier = ">=0.1.0" },
     { name = "httpx", marker = "extra == 'server'" },
     { name = "huggingface-hub", specifier = ">=0.26.0" },
@@ -208,7 +211,8 @@ requires-dist = [
     { name = "onnxslim", marker = "extra == 'export'", specifier = ">=0.1.90" },
     { name = "phonemizer-fork", specifier = ">=3.3.2" },
     { name = "polyg2p", specifier = "==0.1.0" },
-    { name = "renikud-plus" },
+    { name = "regex" },
+    { name = "renikud-plus", specifier = "==0.6.0" },
     { name = "safetensors", marker = "extra == 'export'", specifier = ">=0.4.0" },
     { name = "soundfile" },
     { name = "torch", marker = "extra == 'export'", specifier = ">=2.1.0" },
@@ -579,6 +583,19 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/01/ee/02a2c011bdab74c6fb3c75474d40b3052059d95df7e73351460c8588d963/h11-0.16.0.tar.gz", hash = "sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1", size = 101250, upload-time = "2025-04-24T03:35:25.427Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl", hash = "sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86", size = 37515, upload-time = "2025-04-24T03:35:24.344Z" },
+]
+
+[[package]]
+name = "heb-tts-normalizer"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e3/0d/9b77f6d067d0769871103f80f4f76285d285494a9574e98ef7f7ecd36e7a/heb_tts_normalizer-0.2.0-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:f9c2fd1ced5a81b0369e006c1f3d0e8c3bf9a52ece6fb25b429a0bdf9bc5bf4a", size = 802675, upload-time = "2026-09-09T14:38:16.945Z" },
+    { url = "https://files.pythonhosted.org/packages/32/cb/47fa30f8148d68d52cfad82955c91aafa12fecf4dd379df694798e270f7a/heb_tts_normalizer-0.2.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:0eef9524f114fcf1d081b9da9f1d2b2d3630f2f990ca0d9b2b3946bdfe983b8d", size = 778338, upload-time = "2026-09-09T14:38:18.533Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/02/31f7294def4ab18041449618845c6d6786a4b2bb1fc6bae146fe8e41ae53/heb_tts_normalizer-0.2.0-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a6b5bee4e1e9b9f22daefde5d311cd5c5a0a0aaff04227c84fdea721a30ef2f2", size = 873910, upload-time = "2026-09-09T14:38:19.87Z" },
+    { url = "https://files.pythonhosted.org/packages/85/01/475821dd4cbd65d3bc87ba34c681aa2410c1bc854a23779936221201ad3d/heb_tts_normalizer-0.2.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:db2283b959d541d2b1f3dccb563d6969ff87605f730a83db8145a10146ccbc0c", size = 917658, upload-time = "2026-09-09T14:38:21.596Z" },
+    { url = "https://files.pythonhosted.org/packages/13/10/540b12de1fccb79c705773bceb139c145c01301d4d08b3a6b140229ed6ea/heb_tts_normalizer-0.2.0-py3-none-musllinux_1_2_x86_64.whl", hash = "sha256:d272d2d1d0ddbf82c71568c06cc538d904ab40c3ef30aa6e118e4431a1cb10f5", size = 935668, upload-time = "2026-09-09T14:38:23.093Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/08/47879aee5f7c0a77e6c9115230a69a68579101b26b9a3642ed4c7c592ee6/heb_tts_normalizer-0.2.0-py3-none-win_amd64.whl", hash = "sha256:036ba2acf2f6083a889cbf4f474ae3c0f9308b4c287c791e8c000a44419d55cc", size = 741680, upload-time = "2026-09-09T14:38:25.47Z" },
 ]
 
 [[package]]
@@ -1501,6 +1518,7 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/77/82/b936db62983210bfa5b827db71b04ea666e30d4af0ca56a1d9cbaff6c395/polyg2p-0.1.0-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:1f6add2a4acc40cdae1e4236d7176b7f852b0fe2043301f5ffee897b20ef2a6a", size = 2820403, upload-time = "2026-12-02T11:02:16.348Z" },
     { url = "https://files.pythonhosted.org/packages/dc/71/7c562bc9294ace64ee3d2ee7359f3d4924abad4df35767533a2580ae83d7/polyg2p-0.1.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:5e51041ea8724383444fa007b596cadacddde973e78b7aeba3096cbc3db8a7df", size = 2810470, upload-time = "2026-12-02T11:02:17.839Z" },
     { url = "https://files.pythonhosted.org/packages/a7/49/b4b0f367c51119e0cfa22c038e562ee204af9cfd5232d70be5f00535c551/polyg2p-0.1.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:8b57d453510aa4f9cc448e84b1628a71a2c971318e178a9c9e2b9f8e471074fe", size = 2835577, upload-time = "2026-12-02T11:02:19.72Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/a8/f4e1597b0f1d86165bb9e41dcf6682ecc3904bc774f37bc99ca89416fd95/polyg2p-0.1.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:67881ac2facede5e1ce98d80a28900533f2d1affbd0856afcbdb3cb09722bc97", size = 2882542, upload-time = "2026-12-02T11:15:01.736Z" },
     { url = "https://files.pythonhosted.org/packages/a8/04/56a06814d592edece49e34fe9654ec033d84c15efdcb5603bd1da9f9df60/polyg2p-0.1.0-cp39-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:c32261120e83ed4d84cef433ae8bbb4cdab40e6e835eeea6483a0423c5193e37", size = 2933452, upload-time = "2026-12-02T11:02:21.032Z" },
     { url = "https://files.pythonhosted.org/packages/5d/c4/8cf74f76d8fe634737e1296a67878afcc95e7a9690e82575d11fcb6896ed/polyg2p-0.1.0-cp39-abi3-win_amd64.whl", hash = "sha256:377b6feae89cd5219789fba6a5f7b4ab8b981e1c3d07473a33c62f1bea665add", size = 2771785, upload-time = "2026-12-02T11:02:22.469Z" },
 ]
@@ -1825,16 +1843,16 @@ wheels = [
 
 [[package]]
 name = "renikud-plus"
-version = "0.3.0"
+version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "hebrew-num2words" },
     { name = "huggingface-hub" },
     { name = "numpy" },
-    { name = "onnxruntime" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/41/bc/8ebe22fc96be36b1a0300361c44df98e1a39ef83a445265f2c8189b990de/renikud_plus-0.3.0.tar.gz", hash = "sha256:123e8c7c4b3bd1d00e4b2161ea10bce29f7f7a4a7e38a034402afeecb767b721", size = 6238, upload-time = "2026-07-17T10:46:43.99Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f1/67/430f3340002507cfc875d6d28a1ca873817e739f5f9890ca3d366af790db/renikud_plus-0.6.0.tar.gz", hash = "sha256:fd8bf1af4e03bb4fac2fb72ae17fac5f29746357b09e079005babf360b5a5c12", size = 21668, upload-time = "2026-11-14T14:15:44.907Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/35/d6/df772315350329dfbea4508099d37c3deaa731a3686ac50e20d87c89f198/renikud_plus-0.3.0-py3-none-any.whl", hash = "sha256:0fe3b30bf2898471cb314dff89e0758d5290eb701e134e0e980ffb9aa775a805", size = 7049, upload-time = "2026-07-17T10:46:42.969Z" },
+    { url = "https://files.pythonhosted.org/packages/30/ca/5a0756c351c7b1241d713b4f0c8d2bbcc0c58cefd8d293c968fbccbbfbd2/renikud_plus-0.6.0-py3-none-any.whl", hash = "sha256:c5390ec31c2d5e4e25140f9205f6f3a5bb00f3a70454d7799fe35adef272fb42", size = 22510, upload-time = "2026-11-14T14:15:43.765Z" },
 ]
 
 [[package]]

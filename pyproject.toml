@@ -12,7 +12,12 @@ dependencies = [
     "onnxruntime>=1.27,<1.30",
     "soundfile",
     "huggingface-hub>=0.26.0",
-    "renikud-plus",
+    # Hebrew G2P. 0.6.0 reads pointed text (niqqud="use"); blue_onnx.siteflow extends that decode, so pinned.
+    "renikud-plus==0.6.0",
+    # release bundles: the BlueV3 reference text handling (blue_onnx/siteflow.py) uses \p{..} classes and
+    # reads Hebrew numbers, dates, currency and units with heb-tts-normalizer (prebuilt wheels, no runtime deps)
+    "regex",
+    "heb-tts-normalizer==0.2.0",
     "phonemizer-fork>=3.3.2",
     "espeakng-loader>=0.2.4",
     # G2P for en / de / es / it / ru: wheels for Linux x86-64 and ARM64, macOS and Windows on PyPI

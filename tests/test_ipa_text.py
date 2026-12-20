@@ -90,7 +90,8 @@ class TestInlineSpans(unittest.TestCase):
     def mixed(self, text, outputs):
         tp = TextProcessor(release={"inference": {}})
         tp._phonemize_segment = lambda content, lang: outputs[(lang, content)]
-        return tp.phonemize(text, "he")
+        # the span join of release text outside the reference handling (yi); he/en/... go through siteflow
+        return tp._phonemize_mixed_release(text, "he")
 
     def test_span_views_and_one_wrap(self):
         out = self.mixed("רגע <en>cats go</en> בטח", {("he", "רגע"): "rega", ("en", "cats go"): "kˈæts ɡoʊ.",

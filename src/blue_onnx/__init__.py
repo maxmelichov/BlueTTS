@@ -106,6 +106,17 @@ def _n_words(t: str) -> int:
     return sum(1 for w in t.split() if any(unicodedata.category(c)[0] in "LN" for c in w))
 
 
+class _SpeakerG2P:
+    """A RenikudPlus G2P that passes the speaker hints on every call (``siteflow`` calls it with none)."""
+
+    def __init__(self, g2p, speaker: int, target_speaker: int):
+        self.__wrapped__ = g2p
+        self._kw = {"speaker": speaker, "target_speaker": target_speaker}
+
+    def phonemize(self, text: str, **kw):
+        return self.__wrapped__.phonemize(text, **self._kw, **kw)
+
+
 class TextProcessor:
     """Renikud for Hebrew; espeak for everything else. Preserves ``<lang>…</lang>`` spans.
 
@@ -138,6 +149,7 @@ class TextProcessor:
         self.frontend_dir = frontend_dir
         self._poly = None
         self._yi = None
+        self._front = None
         self.speaker = speaker
         self.target_speaker = target_speaker
         if renikud_path and not os.path.exists(renikud_path):
@@ -198,6 +210,77 @@ class TextProcessor:
             print(f"[WARN] espeak-ng fallback failed for lang={lang}: {e}")
             return text
 
+    def _load_poly(self):
+        """The release bundle's polyg2p (en/de/es/it/ru), built on first use."""
+        if self._poly is None:
+            # BLUE_G2P_NOLEX=1: German / Italian rules-only (the bundle's polyg2p_data_nolex, without the
+            # CC BY-SA lexicons)
+            sub = "polyg2p_data_nolex" if os.environ.get("BLUE_G2P_NOLEX", "0") == "1" else "polyg2p_data"
+            d = os.environ.get("POLYG2P_DATA") or (os.path.join(self.frontend_dir, sub)
+                                                    if self.frontend_dir else None)
+            os.environ.setdefault("POLYG2P_EN_MODEL", "large")
+            try:
+                from polyg2p import Phonemizer
+            except ImportError as e:
+                raise RuntimeError(
+                    "This release bundle needs polyg2p for en/de/es/it/ru: "
+                    "pip install polyg2p==0.1.0 (offline: --no-index --find-links <bundle>/frontend)"
+                ) from e
+            self._poly = Phonemizer(data_dir=d)
+        return self._poly
+
+    # -- release bundles: the BlueV3 reference text handling (blue_onnx/siteflow.py) --------------------------
+
+    def site_flow_lang(self, lang: str) -> Optional[str]:
+        """The model's code for ``lang`` when this release bundle reads it with the BlueV3 reference text
+        handling (:mod:`blue_onnx.siteflow`: he, en, es, de, it, ru), else None (Yiddish, v2 bundles)."""
+        if not self.release or not isinstance(lang, str):
+            return None
+        from . import siteflow
+        try:
+            return siteflow.model_lang(lang)
+        except ValueError:
+            return None
+
+    def _site_renikud(self):
+        g2p = self._load_renikud()
+        if not (self.speaker or self.target_speaker):
+            return g2p
+        return _SpeakerG2P(g2p, self.speaker, self.target_speaker)
+
+    def site_front(self):
+        """The :class:`blue_onnx.siteflow.SiteFrontEnd` over this bundle's RenikudPlus and polyg2p."""
+        if self._front is None:
+            from . import siteflow
+            self._front = siteflow.SiteFrontEnd(renikud=self._site_renikud, poly=self._load_poly)
+        return self._front
+
+    def plan(self, text: str, lang: str, prepare: bool = True, max_ids: Optional[int] = None):
+        """Release bundles: raw text to chunks of phonemes as the BlueV3 reference reads it
+        (``site_flow.SiteFrontEnd.plan``): the text rules and prepareText (numbers, dates, currency, acronyms,
+        Latin runs inside Hebrew, ...), G2P (pointed Hebrew read from its points), then sentence chunks of at most
+        ``max_ids`` ids. ``prepare=False`` skips the text rules (the text is read as written). Returns a
+        ``siteflow.TextPlan`` (``prepared``, ``phonemes``, ``chunks``)."""
+        from . import siteflow
+        code = self.site_flow_lang(lang)
+        if code is None:
+            raise ValueError(f"no reference text handling for lang={lang!r} with this bundle")
+        if max_ids is None:
+            max_ids = int((self.release or {}).get("inference", {}).get("max_chunk_tokens", siteflow.MAX_CHUNK_TOKENS))
+        front = self.site_front()
+        if prepare:
+            return front.plan(text, code, max_ids)
+        phonemes = front.phonemize_units(text, code)
+        return siteflow.TextPlan(text, phonemes, siteflow.pack_chunks(phonemes, code, max_ids))
+
+    def site_phonemes(self, text: str, lang: str, prepare: bool = False) -> str:
+        """Release bundles: the phonemes of ``text`` as one string (no chunking, no tags)."""
+        code = self.site_flow_lang(lang)
+        if prepare:
+            from . import siteflow
+            text = siteflow.bot_prepare(text, code)
+        return " ".join(p for p in self.site_front().phonemize_units(text, code) if p)
+
     def _release_g2p(self, content: str, lang: str, has_hebrew: bool) -> Optional[str]:
         """G2P of a ``blue_release`` bundle; None = not handled here (falls through to the default path)."""
         if lang == "yi":
@@ -229,21 +312,7 @@ class TextProcessor:
         if has_hebrew or lang == "he":
             return None   # Hebrew: RenikudPlus, the package's own path (weights: the bundle's frontend/renikud/model.onnx)
         if lang in ("en", "de", "es", "it", "ru"):
-            if self._poly is None:
-                # BLUE_G2P_NOLEX=1: German / Italian rules-only (the bundle's polyg2p_data_nolex, without the
-                # CC BY-SA lexicons)
-                sub = "polyg2p_data_nolex" if os.environ.get("BLUE_G2P_NOLEX", "0") == "1" else "polyg2p_data"
-                d = os.environ.get("POLYG2P_DATA") or (os.path.join(self.frontend_dir, sub)
-                                                        if self.frontend_dir else None)
-                os.environ.setdefault("POLYG2P_EN_MODEL", "large")
-                try:
-                    from polyg2p import Phonemizer
-                except ImportError as e:
-                    raise RuntimeError(
-                        "This release bundle needs polyg2p for en/de/es/it/ru: "
-                        "pip install polyg2p==0.1.0 (offline: --no-index --find-links <bundle>/frontend)"
-                    ) from e
-                self._poly = Phonemizer(data_dir=d)
+            self._load_poly()
             t = re.sub(r"\s*\[[^\]]*\]\s*", " ", content).strip()
             if not any(ch.isalnum() for ch in t):
                 return t
@@ -277,8 +346,12 @@ class TextProcessor:
     def phonemize(self, text: str, lang: str = "he") -> str:
         """Phonemize ``text``; inline ``<xx>…</xx>`` spans are phonemized per-lang.
 
-        Returns a string with ``<lang>…</lang>`` tags preserved around each segment.
+        Returns a string with ``<lang>…</lang>`` tags preserved around each segment. Release bundles read
+        he/en/es/de/it/ru as the BlueV3 reference does (:meth:`site_phonemes`) and return one ``<lang>`` span.
         """
+        if self.site_flow_lang(lang):
+            out = self.site_phonemes(text, lang)
+            return f"<{lang}>{out}</{lang}>" if out else ""
         if not _INLINE_LANG_PAIR.search(text):
             seg = self._phonemize_segment(text, lang)
             return f"<{lang}>{seg}</{lang}>" if seg else ""
@@ -612,8 +685,11 @@ class TextToSpeech:
         return z.transpose(0, 1, 3, 2).reshape(bsz, self.ldim, t * self.chunk_compress_factor)
 
     def sample_noisy_latent(
-        self, duration: np.ndarray
+        self, duration: np.ndarray, seed: Optional[int] = None
     ) -> tuple[np.ndarray, np.ndarray]:
+        """Initial noise and its mask. ``seed=None`` draws from the global ``np.random`` (a different take every
+        run); an int draws from a fresh ``np.random.default_rng(seed)``, so the same seed and duration give the
+        same noise, bit for bit, whatever ran before."""
         bsz = len(duration)
         wav_lengths = (duration * self.sample_rate).astype(np.int64)
         # One expression for the width, then handed to the mask explicitly: the
@@ -625,7 +701,11 @@ class TextToSpeech:
             self.base_chunk_size, self.chunk_compress_factor,
         )
         latent_dim = self.ldim * self.chunk_compress_factor
-        noisy_latent = np.random.randn(bsz, latent_dim, latent_len).astype(np.float32)
+        if seed is None:
+            noisy_latent = np.random.randn(bsz, latent_dim, latent_len).astype(np.float32)
+        else:
+            noisy_latent = np.random.default_rng(seed).standard_normal(
+                (bsz, latent_dim, latent_len)).astype(np.float32)
         latent_mask = get_latent_mask(
             wav_lengths, self.base_chunk_size, self.chunk_compress_factor,
             max_len=latent_len,
@@ -652,6 +732,7 @@ class TextToSpeech:
         cfg_scale: float = DEFAULT_CFG_SCALE,
         pace_blend: float = 0.0,
         pace_dpt_ref: Optional[float] = None,
+        seed: Optional[int] = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         assert (
             len(text_list) == style.ttl.shape[0]
@@ -670,7 +751,7 @@ class TextToSpeech:
             None,
             {"text_ids": text_ids, "style_ttl": style.ttl, "text_mask": text_mask},
         )  # dur_onnx: [bsz]
-        xt, latent_mask = self.sample_noisy_latent(dur_onnx)
+        xt, latent_mask = self.sample_noisy_latent(dur_onnx, seed=seed)
         total_step_np = np.array([total_step] * bsz, dtype=np.float32)
 
         use_cfg = (
@@ -740,8 +821,15 @@ class TextToSpeech:
         pace_dpt_ref: Optional[float] = None,
         normalize_text: bool = False,
         stream: bool = False,
+        seed: Optional[int] = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Synthesize speech.
+
+        ``seed``: ``None`` (default) starts every chunk from fresh random noise, so each run sounds a little
+        different. An int starts every chunk from ``np.random.default_rng(seed)`` (a local generator, the global
+        ``np.random`` state is neither used nor changed): the same seed, text, voice and settings give
+        bit-identical audio on the same machine and ONNX Runtime build, and a chunk's noise depends only on the
+        seed and the chunk's length, not on the chunks before it.
 
         ``stream=True`` (single ``str`` text only) returns a generator of ``(wav [1, N], seconds)``, one per
         chunk, instead of the joined audio: play each chunk as it arrives.
@@ -775,67 +863,51 @@ class TextToSpeech:
         mixed inline-``<lang>`` text. If omitted (``None``), mixed text defaults
         to :data:`DEFAULT_MIXED_PACE_BLEND`, while single-language defaults to 0.
         With a release bundle it defaults to 0 everywhere: the model's own durations.
+
+        Release bundles read he/en/es/de/it/ru text as the BlueV3 reference does (:mod:`blue_onnx.siteflow`, see
+        :meth:`TextProcessor.plan`): ``normalize_text`` runs its text rules instead of
+        :func:`prepare_text_for_synthesis`, pointed Hebrew is read from its points, and the phonemes are cut into
+        sentence chunks of at most ``max_chunk_tokens`` ids.
         """
         self.check_style(style)
         phonemize = not text_is_phonemes
+        if normalize_text and text_is_phonemes:
+            raise ValueError(
+                "normalize_text and text_is_phonemes are mutually exclusive: "
+                "the normalizer rewrites words, not phonemes."
+            )
+        if isinstance(text, list):
+            assert isinstance(lang, list) and len(text) == len(lang), (
+                "Batch mode requires `lang` to be a list of the same length as `text`."
+            )
+            rows, has_inline_lang = self._batch_rows(text, lang, normalize_text, phonemize)
+            pace_blend_eff = (
+                float(pace_blend)
+                if pace_blend is not None
+                else (DEFAULT_MIXED_PACE_BLEND if has_inline_lang and not self.release else 0.0)
+            )
+            return self._infer(rows, lang, style, total_step, speed, cfg_scale,
+                               pace_blend=pace_blend_eff, pace_dpt_ref=pace_dpt_ref, seed=seed)
+        assert isinstance(lang, str), "Single-text mode requires `lang` to be a str."
+        if phonemize and self._site_flow(lang):
+            assert style.ttl.shape[0] == 1, "Single speaker text to speech only supports single style"
+            plan = self.g2p.plan(text, lang, prepare=normalize_text)
+            chunks = self._site_chunks(plan.chunks, lang, style, total_step, speed, cfg_scale, silence_duration,
+                                       0.0 if pace_blend is None else float(pace_blend), pace_dpt_ref, seed)
+            return chunks if stream else self._join_chunks(chunks)
         if normalize_text:
-            if text_is_phonemes:
-                raise ValueError(
-                    "normalize_text and text_is_phonemes are mutually exclusive: "
-                    "the normalizer rewrites words, not phonemes."
-                )
-            if isinstance(text, list):
-                langs = lang if isinstance(lang, list) else [lang] * len(text)
-                # Batched rows are synthesized in one pass, so there is nothing to
-                # schedule slow spans against — keep the text plain.
-                text = [
-                    prepare_text_for_synthesis(t, lang=lg, mark_slow=False)
-                    for t, lg in zip(text, langs)
-                ]
-            else:
-                # release bundles: no slowed spans (the model's own durations, one chunk as the model reads it)
-                text = prepare_text_for_synthesis(text, lang=lang, mark_slow=not self.release)
+            # release bundles: no slowed spans (the model's own durations, one chunk as the model reads it)
+            text = prepare_text_for_synthesis(text, lang=lang, mark_slow=not self.release)
         if phonemize and self.text_processor.release:
-            if isinstance(text, list):
-                langs = lang if isinstance(lang, list) else [lang] * len(text)
-                text = [tag_latin_runs(t, lg) for t, lg in zip(text, langs)]
-            else:
-                text = tag_latin_runs(text, lang)
+            text = tag_latin_runs(text, lang)
         # Computed after normalization: it can introduce <en> spans (emails,
         # spelled codes, loanwords) that should count as mixed-language text.
-        if isinstance(text, list):
-            langs = lang if isinstance(lang, list) else [lang] * len(text)
-            has_inline_lang = any(has_foreign_lang_span(t, lg) for t, lg in zip(text, langs))
-        else:
-            assert isinstance(lang, str), "Single-text mode requires `lang` to be a str."
-            has_inline_lang = has_foreign_lang_span(text, lang)
+        has_inline_lang = has_foreign_lang_span(text, lang)
         pace_blend_eff = (
             float(pace_blend)
             if pace_blend is not None
             else (DEFAULT_MIXED_PACE_BLEND if has_inline_lang and not self.release else 0.0)
         )
-        if isinstance(text, list):
-            assert isinstance(lang, list) and len(text) == len(lang), (
-                "Batch mode requires `lang` to be a list of the same length as `text`."
-            )
-            if phonemize and self.g2p is not None:
-                text = [
-                    self.g2p.phonemize(t, lang=lang_code)
-                    for t, lang_code in zip(text, lang)
-                ]
-            text = [strip_lang_tags_from_phoneme_string(t) for t in text]
-            return self._infer(
-                text,
-                lang,
-                style,
-                total_step,
-                speed,
-                cfg_scale,
-                pace_blend=pace_blend_eff,
-                pace_dpt_ref=pace_dpt_ref,
-            )
-
-        assert isinstance(lang, str), "Single-text mode requires `lang` to be a str."
         assert (
             style.ttl.shape[0] == 1
         ), "Single speaker text to speech only supports single style"
@@ -845,7 +917,7 @@ class TextToSpeech:
         segments = split_slow_segments(text)
         if stream:
             return self._stream_chunks(segments, lang, style, total_step, speed, cfg_scale, silence_duration,
-                                       phonemize, pace_blend_eff, pace_dpt_ref, max_len)
+                                       phonemize, pace_blend_eff, pace_dpt_ref, max_len, seed)
         wav_cat = None
         dur_cat = None
         prev_is_slow = False
@@ -867,6 +939,7 @@ class TextToSpeech:
                     cfg_scale,
                     pace_blend=seg_pace_blend,
                     pace_dpt_ref=seg_pace_dpt,
+                    seed=seed,
                 )
                 if wav_cat is None:
                     wav_cat = wav
@@ -884,7 +957,7 @@ class TextToSpeech:
         return wav_cat, dur_cat
 
     def _stream_chunks(self, segments, lang, style, total_step, speed, cfg_scale, silence_duration,
-                       phonemize, pace_blend_eff, pace_dpt_ref, max_len):
+                       phonemize, pace_blend_eff, pace_dpt_ref, max_len, seed=None):
         """The single-text loop of :meth:`__call__` as a generator: one ``(wav [1, N], seconds)`` per chunk, in
         order, each (after the first) starting with the silence that joins it to the previous chunk. The
         concatenation of the yielded audio equals the non-streamed output."""
@@ -899,7 +972,7 @@ class TextToSpeech:
             seg_text, in_span = _strip_tags_keep_spans(seg_text, lang)
             for chunk in chunk_text(seg_text, max_len=max_len, fits=self._chunk_fits(lang), in_span=in_span):
                 wav, dur_onnx = self._infer([chunk], [lang], style, total_step, seg_speed, cfg_scale,
-                                            pace_blend=seg_pace_blend, pace_dpt_ref=seg_pace_dpt)
+                                            pace_blend=seg_pace_blend, pace_dpt_ref=seg_pace_dpt, seed=seed)
                 if not first:
                     gap = SLOW_SILENCE if (is_slow or prev_is_slow) else silence_duration
                     silence = np.zeros((1, int(gap * self.sample_rate)), dtype=np.float32)
@@ -908,6 +981,52 @@ class TextToSpeech:
                 first = False
                 yield wav, dur_onnx
             prev_is_slow = is_slow
+
+    def _site_flow(self, lang) -> bool:
+        """True when this (release, lang-tagged) bundle reads ``lang`` with the BlueV3 reference text handling."""
+        return bool(self.text_processor.release and self.g2p is not None and self.g2p.site_flow_lang(lang))
+
+    def _site_chunks(self, chunks, lang, style, total_step, speed, cfg_scale, silence_duration,
+                     pace_blend, pace_dpt_ref, seed):
+        """One ``(wav [1, N], seconds)`` per chunk of phonemes, each after the first starting with
+        ``silence_duration`` seconds of silence."""
+        for i, chunk in enumerate(chunks):
+            wav, dur = self._infer([chunk], [lang], style, total_step, speed, cfg_scale,
+                                   pace_blend=pace_blend, pace_dpt_ref=pace_dpt_ref, seed=seed)
+            if i:
+                silence = np.zeros((1, int(silence_duration * self.sample_rate)), dtype=np.float32)
+                wav = np.concatenate([silence, wav], axis=1)
+                dur = dur + silence_duration
+            yield wav, dur
+
+    @staticmethod
+    def _join_chunks(chunks) -> tuple[np.ndarray, np.ndarray]:
+        wavs, durs = [], []
+        for wav, dur in chunks:
+            wavs.append(wav)
+            durs.append(dur)
+        if not wavs:   # nothing speakable
+            return np.zeros((1, 0), dtype=np.float32), np.zeros((1,), dtype=np.float32)
+        return np.concatenate(wavs, axis=1), np.sum(durs, axis=0)
+
+    def _batch_rows(self, texts, langs, normalize_text, phonemize) -> tuple[list[str], bool]:
+        """Batch rows to tag-free phoneme strings (no chunking), and whether a row has a foreign inline span."""
+        rows, has_inline_lang = [], False
+        for t, lg in zip(texts, langs):
+            if phonemize and self._site_flow(lg):
+                rows.append(self.g2p.site_phonemes(t, lg, prepare=normalize_text))
+                continue
+            if normalize_text:
+                # Batched rows are synthesized in one pass, so there is nothing to
+                # schedule slow spans against — keep the text plain.
+                t = prepare_text_for_synthesis(t, lang=lg, mark_slow=False)
+            if phonemize and self.text_processor.release:
+                t = tag_latin_runs(t, lg)
+            has_inline_lang = has_inline_lang or has_foreign_lang_span(t, lg)
+            if phonemize and self.g2p is not None:
+                t = self.g2p.phonemize(t, lang=lg)
+            rows.append(strip_lang_tags_from_phoneme_string(t))
+        return rows, has_inline_lang
 
     def check_style(self, style: Style) -> None:
         """Refuse a voice exported for another model: a voice JSON is valid only with the model it came from.
@@ -937,6 +1056,7 @@ class TextToSpeech:
         pace_dpt_ref: Optional[float] = None,
         text_is_phonemes: bool = False,
         normalize_text: bool = False,
+        seed: Optional[int] = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Batched synthesis for a list of strings (no sentence chunking).
 
@@ -955,43 +1075,19 @@ class TextToSpeech:
         assert len(text_list) == len(lang_list), (
             "`text_list` and `lang_list` must have the same length."
         )
-        if normalize_text:
-            if text_is_phonemes:
-                raise ValueError(
-                    "normalize_text and text_is_phonemes are mutually exclusive: "
-                    "the normalizer rewrites words, not phonemes."
-                )
-            text_list = [
-                prepare_text_for_synthesis(t, lang=lang_code, mark_slow=False)
-                for t, lang_code in zip(text_list, lang_list)
-            ]
-        phonemize = not text_is_phonemes
-        if phonemize and self.text_processor.release:
-            text_list = [tag_latin_runs(t, lg) for t, lg in zip(text_list, lang_list)]
-        has_inline_lang = any(
-            has_foreign_lang_span(t, lg) for t, lg in zip(text_list, lang_list)
-        )
+        if normalize_text and text_is_phonemes:
+            raise ValueError(
+                "normalize_text and text_is_phonemes are mutually exclusive: "
+                "the normalizer rewrites words, not phonemes."
+            )
+        rows, has_inline_lang = self._batch_rows(text_list, lang_list, normalize_text, not text_is_phonemes)
         pace_blend_eff = (
             float(pace_blend)
             if pace_blend is not None
             else (DEFAULT_MIXED_PACE_BLEND if has_inline_lang and not self.release else 0.0)
         )
-        if phonemize and self.g2p is not None:
-            text_list = [
-                self.g2p.phonemize(t, lang=lang_code)
-                for t, lang_code in zip(text_list, lang_list)
-            ]
-        text_list = [strip_lang_tags_from_phoneme_string(t) for t in text_list]
-        return self._infer(
-            text_list,
-            lang_list,
-            style,
-            total_step,
-            speed,
-            cfg_scale,
-            pace_blend=pace_blend_eff,
-            pace_dpt_ref=pace_dpt_ref,
-        )
+        return self._infer(rows, lang_list, style, total_step, speed, cfg_scale,
+                           pace_blend=pace_blend_eff, pace_dpt_ref=pace_dpt_ref, seed=seed)
 
 
 def length_to_mask(lengths: np.ndarray, max_len: Optional[int] = None) -> np.ndarray:
@@ -1337,21 +1433,27 @@ class BlueTTS:
     def stream(self, text: str, lang: str = "he", speed: float = 1.0, style: Optional[Style] = None,
                total_step: Optional[int] = None, cfg_scale: Optional[float] = None,
                silence_duration: Optional[float] = None, peak_limit: Optional[float] = 0.95,
-               normalize_text: bool = True):
+               normalize_text: bool = True, seed: Optional[int] = None):
         """Like :meth:`synthesize`, but yields the audio chunk by chunk (mono float32 arrays at
         ``sample_rate``) as each one is ready, so playback can start after the first sentence instead of after
         the whole text. Each sentence is rendered on its own (and peak-limited on its own), joined by the bundle's
-        silence; long sentences are cut further as in :meth:`synthesize`."""
+        silence; long sentences are cut further as in :meth:`synthesize`. ``seed`` as in :meth:`synthesize`.
+
+        Release bundles (he/en/es/de/it/ru) yield the chunks :meth:`synthesize` renders: with a ``seed`` and
+        ``peak_limit=None`` the pieces joined are exactly what :meth:`synthesize` returns."""
         rel = (self.tts.release or {}).get("inference", {})
         total_step = total_step if total_step is not None else int(rel.get("steps", 8))
         cfg_scale = cfg_scale if cfg_scale is not None else float(rel.get("cfg_scale", DEFAULT_CFG_SCALE))
         silence_duration = silence_duration if silence_duration is not None else float(rel.get("join_silence_s", 0.0))
         gap = np.zeros(int(silence_duration * self.sample_rate), dtype=np.float32)
         first = True
-        for sentence in _stream_sentences(text):   # one sentence per chunk: the lowest time to first audio
+        # one sentence per chunk: the lowest time to first audio (release bundles: the reference's sentence chunks)
+        sentences = [text] if self.tts._site_flow(lang) else _stream_sentences(text)
+        for sentence in sentences:
             for wav, _ in self.tts(sentence, lang=lang, style=self.style if style is None else style,
                                    total_step=total_step, speed=speed, cfg_scale=cfg_scale,
-                                   silence_duration=silence_duration, normalize_text=normalize_text, stream=True):
+                                   silence_duration=0.0 if self.tts._site_flow(lang) else silence_duration,
+                                   normalize_text=normalize_text, stream=True, seed=seed):
                 audio = np.asarray(wav, dtype=np.float32).reshape(-1)
                 if peak_limit is not None:
                     audio = limit_peak(audio, peak_limit)
@@ -1372,6 +1474,7 @@ class BlueTTS:
         peak_limit: Optional[float] = 0.95,
         normalize_text: bool = True,
         style: Optional[Style] = None,
+        seed: Optional[int] = None,
     ) -> tuple[np.ndarray, int]:
         """Synthesize ``text`` and return mono float32 samples plus the sample rate.
 
@@ -1391,6 +1494,10 @@ class BlueTTS:
         Output is scaled down to ``peak_limit`` when it overshoots, so writing it
         straight to a PCM WAV never clips (see :func:`limit_peak`). Pass
         ``peak_limit=None`` for the raw vocoder output.
+
+        ``seed=None`` (default) gives a new take every call. Pass an int to make it
+        reproducible: the same seed, text, voice and settings give bit-identical
+        samples (see :meth:`TextToSpeech.__call__`).
         """
         rel = (self.tts.release or {}).get("inference", {})
         total_step = total_step if total_step is not None else int(rel.get("steps", 8))
@@ -1408,6 +1515,7 @@ class BlueTTS:
             pace_blend=pace_blend,
             pace_dpt_ref=pace_dpt_ref,
             normalize_text=normalize_text and not text_is_phonemes,
+            seed=seed,
         )
         audio = np.asarray(audio, dtype=np.float32)
         if audio.ndim == 2:
