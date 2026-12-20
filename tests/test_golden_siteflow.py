@@ -47,7 +47,7 @@ def front():
 
 
 def test_cases_vendored():
-    assert len(CASES) == 683
+    assert len(CASES) == 693
     with open(os.path.join(HERE, "golden", "SOURCE")) as f:
         sha = f.read().strip()
     with open(os.path.join(HERE, "..", "src", "blue_onnx", "siteflow.py"), encoding="utf-8") as f:
