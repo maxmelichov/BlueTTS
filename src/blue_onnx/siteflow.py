@@ -1,4 +1,4 @@
-# Vendored from BlueV3 site_flow.py at 69d668aeeb80172a99fb483f59078ae27b5f9f47 (origin/docker-v3) by tests/golden/sync.sh. Do not edit:
+# Vendored from BlueV3 site_flow.py at f4c3d7ccaa107a15119b5ff86b492c93addf1b74 (f4c3d7c) by tests/golden/sync.sh. Do not edit:
 # change the reference in BlueV3, regenerate its golden cases, and re-run the script.
 # The only change: blue_ipa.normalize_ipa is imported from blue_onnx.ipa_text (the same function).
 """The bluetts.com reading of text, for the RunPod serverless image.
@@ -2048,7 +2048,13 @@ def normalize_after(text: str, lang: str) -> str:
 #   4. English function words that are acronyms: "US", "IT", and "AM" after a number;
 #   5. acronyms said as words that English polyg2p spells: ``ACR_SAY_AS_WORD``;
 #   6. the letters of a Russian code ("AB-123" -> "<en>A B</en>", "A" read as the
-#      article ɐ) are joined the same way.
+#      article ɐ) are joined the same way;
+#   7. Hebrew: a lone capital "A" or "I" (English polyg2p reads them as the article
+#      ɐ and the unstressed pronoun aɪ; every other single capital it already reads
+#      as its stressed letter name, "B" bˈiː, "O" ˈoʊ) is the letter ("תשובה A",
+#      "Plan A", "A, B"): "A" -> "Ay" (ˈeɪ), "I" -> "Eye" (ˈaɪ). Not when the next
+#      thing after spaces/tabs is a Latin word of 2+ letters ("A Tale", "I love you"
+#      stay English). Other languages keep the article and the pronoun.
 # A sentence written mostly in capitals (``is_caps_text``) is not touched by 2-4.
 # English letter names are forced by joining the letters with "-" ("G-P-U"):
 # English polyg2p spells an all-caps word of at most 5 letters it does not know, and
@@ -2063,6 +2069,8 @@ _ACR_DOTTED_RE = re.compile(r"(?<![\p{L}\p{N}_.])((?:[A-Z]\.)+[A-Z])(\.)?(?![\p{
 _ACR_DOT_KEEP_RE = re.compile(r"[ \t]*(?:\Z|\n)|[ \t]+\p{Lu}")
 _ACR_TOKEN_RE = re.compile(_ACR_BEFORE + r"([A-Z]{2,})(s['’]|['’]s|s)?" + _ACR_AFTER)
 _ACR_AFTER_NUMBER_RE = re.compile(r"\d[ \t]?\Z")
+HE_LETTER_NAMES = {"A": "Ay", "I": "Eye"}
+_HE_LONE_LETTER_RE = re.compile(_ACR_BEFORE + r"([AI])" + _ACR_AFTER + r"(?![ \t]+[A-Za-z]{2})")
 _ACR_RU_CODE_RE = re.compile(r"<en>([A-Z](?: [A-Z])+)</en>")
 _ACR_RU_SPAN_MARK_RE = re.compile(r"(<en>[^<]*)</en>([,;:]+)")
 _ACR_RU_QUOTED_RE = re.compile(r"[«»„“”\"]?(<en>[^<]*</en>)[«»„“”\"]?")
@@ -2152,7 +2160,10 @@ def spell_acronyms(text: str, lang: str) -> str:
                 return acronym_letters(base)
             return m.group(0)
 
-        return _ACR_TOKEN_RE.sub(token, s)
+        s = _ACR_TOKEN_RE.sub(token, s)
+        if lang == "he":
+            s = _HE_LONE_LETTER_RE.sub(lambda m: HE_LETTER_NAMES[m.group(1)], s)
+        return s
 
     def piece(t: str) -> str:
         t = _ACR_DOTTED_RE.sub(dotted, t)
