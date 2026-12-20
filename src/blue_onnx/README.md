@@ -25,6 +25,7 @@ Defaults suited to arbitrary user text: `normalize_text=True` and peak limiting 
 | `speed` | `1.0` | duration is divided by `speed * speed_scale[lang]` (see below) |
 | `normalize_text` | `True` | see [Text normalization](#text-normalization) |
 | `peak_limit` | `0.95` | `None` for raw vocoder output |
+| `seed` | `None` | an int gives bit-identical audio for the same input (see [Reproducible output](#reproducible-output-seed)) |
 
 A release bundle whose `tts.json` has a `blue_release` section (v3.0.0 on) sets its own
 defaults for `total_step`, `cfg_scale` and `silence_duration`; see [Release bundles](#release-bundles).
@@ -215,9 +216,28 @@ seconds) next to the float32 graph, or under `~/.cache/blue_onnx` if that folder
   vocoder overshoots ±1.0 and would clip. `BlueTTS.synthesize` does this for you.
 - Hebrew G2P weights (~310 MB) download lazily on the first Hebrew segment, so
   Latin-only synthesis never fetches them.
-- Output is **not** seeded: `blue_onnx` draws its initial latent from the global NumPy
-  RNG, so two identical calls differ. Seed `numpy.random` yourself if you need
-  reproducibility.
+- Output is **not** seeded by default: `blue_onnx` draws its initial latent from the global
+  NumPy RNG, so two identical calls differ. Pass `seed=` for a reproducible take (see
+  [Reproducible output](#reproducible-output-seed)).
+
+## Reproducible output (`seed`)
+
+*Unreleased.* `BlueTTS.synthesize`, `BlueTTS.stream`, `TextToSpeech.__call__` and `TextToSpeech.batch` take
+`seed: int | None = None`:
+
+```python
+a, sr = tts.synthesize("אפשרות בֵּית", lang="he", seed=1234)
+b, _ = tts.synthesize("אפשרות בֵּית", lang="he", seed=1234)
+assert (a == b).all()   # bit-identical
+```
+
+- `seed=None` (default): a new take every call, as before (the global `np.random`).
+- An int: every chunk starts from the noise of a fresh local `np.random.default_rng(seed)`; the global
+  `np.random` state is neither used nor changed. The same seed, text, voice, settings and bundle give the same
+  samples, bit for bit, on the same machine and ONNX Runtime build (another CPU, thread count or ORT version can
+  round differently). A chunk's noise depends only on the seed and its length, so regenerating a long text
+  re-renders an unchanged sentence the same way.
+- Keep the seed next to each clip you approve by ear, and you can regenerate it later.
 
 ## Release bundles
 
@@ -234,6 +254,15 @@ front end next to `onnx/`, and `blue_onnx` switches to it:
   no number reader: spell numbers out (digits raise), and a word the Yiddish G2P cannot read is reported.
   Its context model gives the release's readings on CPU onnxruntime 1.27–1.29 (the pinned range); the GPU and
   OpenVINO builds can read some Yiddish words differently.
+- **Text handling.** *Unreleased.* he/en/es/de/it/ru text is read as the BlueV3 reference reads it
+  (`site_flow.py`, vendored as `blue_onnx/siteflow.py`; the contract is `tests/golden/cases.jsonl`, checked by
+  `tests/test_golden_siteflow.py`). With `normalize_text=True` (the `BlueTTS` default) its text rules run
+  instead of `prepare_text_for_synthesis`: Hebrew numbers, dates, currency and units through
+  heb-tts-normalizer (decimals feminine: `2.8` → שתיים נקודה שמונה), phone numbers, e-mails, URLs, Latin
+  acronyms read as letters (`ABS` → ˌeɪbˌiːˈɛs) and Latin runs inside Hebrew read by English polyg2p. Pointed
+  Hebrew is read from its points (`בֵּית` → bˈet, `שִׂין` → sˈin, `פֵא` → fˈe), unpointed Hebrew as before.
+  Chunks are the reference's sentence chunks. `TextProcessor.plan(text, lang)` shows the prepared text,
+  phonemes and chunks without synthesizing. Yiddish keeps its own path below.
 - **Ids.** The phonemes get the model's normalization (`ipa_text.py`) and every chunk is
   wrapped in `<lang>` … `</lang>` ids, as the model was trained.
 - **Chunks.** No chunk is longer than `blue_release.inference.max_chunk_tokens` ids (300), tags

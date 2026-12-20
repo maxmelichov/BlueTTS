@@ -144,6 +144,18 @@ for chunk in tts.stream(long_text, lang="en"):   # mono float32 arrays at tts.sa
 
 The [OpenAI-compatible server](#openai-compatible-server) streams the same way (`stream_format: "audio"`).
 
+## Reproducible output
+
+*Unreleased.* Each call starts from random noise, so two takes of the same text differ slightly. Pass a seed to
+get the same audio every time, e.g. to regenerate a clip you approved by ear:
+
+```python
+samples, sr = tts.synthesize("שלום עולם", lang="he", seed=1234)   # same seed + input -> bit-identical audio
+```
+
+`seed` works on `synthesize`, `stream` and `TextToSpeech.__call__`; `seed=None` (the default) keeps the random
+takes. Details: [`src/blue_onnx/README.md`](src/blue_onnx/README.md#reproducible-output-seed).
+
 ## Speed
 
 BlueTTS makes speech faster than it plays back, on an ordinary CPU, with no GPU needed. Typical results with the default settings (seconds of audio per second of compute, after the model is loaded):
