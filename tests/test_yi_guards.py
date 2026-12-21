@@ -32,6 +32,11 @@ class TestYiddishGuards(unittest.TestCase):
         with self.assertRaises(ValueError):
             tp._release_g2p("ABC", "yi", True)
 
+    def test_normalisation_leaves_yiddish_to_its_own_front_end(self):
+        from src.blue_onnx.text_norm import prepare_text_for_synthesis
+        for t in ('הרב כהן שליט"א', "טעלעפאן 718-555-1234", "עס קאסט $20", "25% פון די מענטשן"):
+            self.assertEqual(prepare_text_for_synthesis(t, lang="yi"), t)
+
     def test_n_words(self):
         self.assertEqual(_n_words("ɡit mɔrɡn, vɛlt ."), 3)
         self.assertEqual(_n_words("אַזייגער טאָג"), 2)

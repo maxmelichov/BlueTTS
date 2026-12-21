@@ -69,15 +69,19 @@ def normalize_ipa(text: str, lang: str = None, final_period: bool = True) -> str
 
 
 def tag_latin_runs(text: str, lang: str) -> str:
-    """Hebrew text: wrap each run of Latin-script words in ``<en>`` ... ``</en>`` (other languages: unchanged).
+    """Hebrew and Yiddish text: wrap each run of Latin-script words in ``<en>`` ... ``</en>`` (other languages: unchanged).
 
     RenikudPlus passes Latin letters through as they are, so "iPhone" reached the ids as the graphemes i, P, h, o, n,
     e: lower case read as the IPA symbols they also are, capitals as symbols no training label spells with — garbled
     or dropped. As an ``<en>`` span the run goes to English polyg2p instead. Existing spans and stray tags are left
-    alone, and the spaces and punctuation around a run stay in the Hebrew text where they were.
+    alone, and the spaces and punctuation around a run stay in the Hebrew text where they were. The Yiddish G2P leaves
+    Latin words out altogether.
     """
-    if lang != "he":
+    if lang not in ("he", "yi"):
         return text
+    # "A & B", an e-mail address: the sign has no sound of its own and would split the run
+    text = re.sub(r"(?<=[A-Za-z0-9])\s*&\s*(?=[A-Za-z0-9])", " and ", text)
+    text = re.sub(r"(?<=[A-Za-z0-9])@(?=[A-Za-z0-9])", " at ", text)
     parts = _SPAN_OR_TAG.split(text)
     # split() with two groups yields text, whole match, inner tag name, text, ...
     out = []

@@ -1139,6 +1139,8 @@ def prepare_text_for_synthesis(
     lang = canonical_lang(lang)
     text = strip_emoji(text)
     text = normalize_common_text(text)
+    if lang == "yi":        # numbers, signs and abbreviations belong to the bundle's Yiddish front end; the rules below are Hebrew / English
+        return text
     text = expand_currency(text, lang=lang)
     text = strip_hebrew_abbreviation_quotes(text, lang)
     text = normalize_phonetic_geresh(text, lang)

@@ -211,9 +211,9 @@ class TextProcessor:
                     sys.path.append(d)
                 from yiddish_labels import text_to_ipa   # checks its tables at import
                 self._yi = text_to_ipa
-            if re.search(r"[\d%]", content):
-                # 2026-11-30: the Yiddish G2P drops digits and '%' silently. numwords_1130.py (shipped beside the bundle's frontend/yi or
-                # frontend/new_langs; the same file the training-side front end loads) reads them as Yiddish words first.
+            if re.search(r"[\d%$€£₪&½¼¾⅓⅔]", content):
+                # The Yiddish G2P has no reading for digits and signs: numwords_1130.py beside the bundle's frontend/yi (or
+                # frontend/new_langs) writes them as Yiddish words first.
                 nw = None
                 for d_ in (os.path.join(self.frontend_dir, "yi"), os.path.join(self.frontend_dir, "new_langs")):
                     f_ = os.path.join(d_, "numwords_1130.py")
@@ -233,8 +233,9 @@ class TextProcessor:
                 lost = [w for w in src.split() if _n_words(w) and not _n_words(self._yi(w))]
                 if not _n_words(out):
                     raise ValueError(f"the Yiddish G2P can read none of {content[:80]!r} ({lost})")
-                print(f"[WARN] Yiddish G2P dropped {_n_words(src) - _n_words(out)} word(s) "
-                      f"{lost or ''} in {content[:80]!r}; they will not be spoken", file=sys.stderr)
+                if lost:      # none: two source words that are read as one (יום טוב)
+                    print(f"[WARN] Yiddish G2P dropped {_n_words(src) - _n_words(out)} word(s) "
+                          f"{lost or ''} in {content[:80]!r}; they will not be spoken", file=sys.stderr)
             return out
         if has_hebrew or lang == "he":
             return None   # Hebrew: RenikudPlus, the package's own path (weights: the bundle's frontend/renikud/model.onnx)

@@ -52,6 +52,8 @@ class TestTagLatinRuns(unittest.TestCase):
         self.assertEqual(tag_latin_runs("שלום Google, מה נשמע?", "he"), "שלום <en>Google</en>, מה נשמע?")
         self.assertEqual(tag_latin_runs("Hello, מה שלומך? Goodbye", "he"), "<en>Hello</en>, מה שלומך? <en>Goodbye</en>")
         self.assertEqual(tag_latin_runs("ראיתי ב-Netflix.", "he"), "ראיתי ב-<en>Netflix</en>.")
+        self.assertEqual(tag_latin_runs("ער האט א iPhone.", "yi"), "ער האט א <en>iPhone</en>.")
+        self.assertNotRegex(tag_latin_runs("שלום A & B, me@test.com", "he"), "[&@]")
         self.assertEqual(tag_latin_runs("(OK)", "he"), "(<en>OK</en>)")
         self.assertEqual(tag_latin_runs("בGoogle", "he"), "ב<en>Google</en>")
 
