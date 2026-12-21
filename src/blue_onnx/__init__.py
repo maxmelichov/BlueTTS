@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 import re
@@ -210,9 +211,18 @@ class TextProcessor:
                     sys.path.append(d)
                 from yiddish_labels import text_to_ipa   # checks its tables at import
                 self._yi = text_to_ipa
-            if re.search(r"\d", content):
-                # no Yiddish number reader: the G2P would drop the digits silently
-                raise ValueError(f"Yiddish text with digits: spell the numbers out in words: {content[:80]!r}")
+            if re.search(r"[\d%]", content):
+                # 2026-11-30: the Yiddish G2P drops digits and '%' silently. numwords_1130.py (shipped beside the bundle's frontend/yi or
+                # frontend/new_langs; the same file the training-side front end loads) reads them as Yiddish words first.
+                nw = None
+                for d_ in (os.path.join(self.frontend_dir, "yi"), os.path.join(self.frontend_dir, "new_langs")):
+                    f_ = os.path.join(d_, "numwords_1130.py")
+                    if os.path.exists(f_):
+                        spec_ = importlib.util.spec_from_file_location("numwords_1130", f_); nw = importlib.util.module_from_spec(spec_); spec_.loader.exec_module(nw)
+                        break
+                if nw is None:
+                    raise ValueError(f"Yiddish text with digits: spell the numbers out in words: {content[:80]!r}")
+                content = nw.normalize(content, "yi")[0]
             # the cleaning the Yiddish G2P expects: no sof pasuq, tags, quotes or word-final hyphen pieces
             src = re.sub(r"<[^>]+>", "", re.sub(r'[„“”«»‹›‚‘]', "", content.replace("׃", ""))).strip()
             t = re.sub(r"\S+-(?=\s|$)", "", src).strip()
