@@ -23,15 +23,11 @@ class TestYiddishGuards(unittest.TestCase):
         self.assertEqual(out, "דער טאָג")
         self.assertIn("ABC", err.getvalue())
 
-    def test_hyphen_piece_reported_and_nothing_readable_raises(self):
-        import contextlib
-        import io
+    def test_word_final_hyphen_is_read_and_nothing_readable_raises(self):
         tp = TextProcessor(release={"inference": {}}, frontend_dir="/nonexistent")
         tp._yi = lambda t: t
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            tp._release_g2p("דער קאָמפּיוטער-", "yi", True)
-        self.assertIn("קאָמפּיוטער-", err.getvalue())
+        self.assertEqual(tp._release_g2p("ער איז געקומען- און געגאנגען", "yi", True), "ער איז געקומען און געגאנגען")
+        self.assertEqual(tp._release_g2p("גוט\u200bמאָרגן", "yi", True), "גוט מאָרגן")
         tp._yi = lambda t: ""
         with self.assertRaises(ValueError):
             tp._release_g2p("ABC", "yi", True)

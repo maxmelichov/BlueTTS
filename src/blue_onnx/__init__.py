@@ -204,7 +204,7 @@ class TextProcessor:
         if lang == "yi":
             if not self.frontend_dir:
                 raise ValueError("lang='yi' needs the bundle's frontend/yi folder")
-            content = "".join(c for c in content if unicodedata.category(c) != "Cf")   # invisible format marks
+            content = "".join(c for c in content.replace("\u200b", " ") if unicodedata.category(c) != "Cf")   # invisible format marks
             if self._yi is None:
                 d = os.path.join(self.frontend_dir, "yi")
                 if d not in sys.path:
@@ -223,14 +223,14 @@ class TextProcessor:
                 if nw is None:
                     raise ValueError(f"Yiddish text with digits: spell the numbers out in words: {content[:80]!r}")
                 content = nw.normalize(content, "yi")[0]
-            # the cleaning the Yiddish G2P expects: no sof pasuq, tags, quotes or word-final hyphen pieces
+            # the cleaning the Yiddish G2P expects: no sof pasuq, tags or quotes, no hyphen at the end of a word (the word itself is read)
             src = re.sub(r"<[^>]+>", "", re.sub(r'[„“”«»‹›‚‘]', "", content.replace("׃", ""))).strip()
-            t = re.sub(r"\S+-(?=\s|$)", "", src).strip()
+            t = re.sub(r"(?<=\w)-(?=\s|$)", "", src).strip()
             out = self._yi(t) if t else ""
             if _n_words(out) < _n_words(src):
-                # the Yiddish G2P skips words it cannot read (and word-final hyphen pieces are cut before it):
+                # the Yiddish G2P skips words it cannot read:
                 # name them instead of dropping them silently
-                lost = [w for w in src.split() if _n_words(w) and (w.endswith("-") or not _n_words(self._yi(w)))]
+                lost = [w for w in src.split() if _n_words(w) and not _n_words(self._yi(w))]
                 if not _n_words(out):
                     raise ValueError(f"the Yiddish G2P can read none of {content[:80]!r} ({lost})")
                 print(f"[WARN] Yiddish G2P dropped {_n_words(src) - _n_words(out)} word(s) "
