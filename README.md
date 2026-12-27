@@ -353,6 +353,14 @@ cloned with blue-onnx-v2 works only with blue-onnx-v2.
       primaryClass={eess.AS},
       url={https://arxiv.org/abs/2606.23190},
 }
+
+@misc{melichov2026renikud,
+  title={ReNikud: Audio-Supervised Hebrew Grapheme-to-Phoneme Conversion},
+  author={Maxim Melichov and Yakov Kolani and Morris Alper},
+  year={2026},
+  url={https://arxiv.org/abs/2606.20179},
+  note={Project page: https://renikud.github.io}
+}
 ```
 
 ## License
