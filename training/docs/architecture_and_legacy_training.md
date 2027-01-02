@@ -377,12 +377,6 @@ Autoencoder training may live in **bluecodec** (see root README / HF weights).
 
 ---
 
-## Dataset scale (reference)
-
-CSV with paths, phonemes/text, `speaker_id`. Exact paths are project-specific.
-
----
-
 ## Stage 1 commands (when AE script is in-tree)
 
 ```bash

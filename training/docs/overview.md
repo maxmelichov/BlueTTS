@@ -33,7 +33,6 @@ Audio → [Stage 1: AE] → z (24-D @ ~86 Hz)
 
 | | |
 |--|--|
-
 | Language | Hebrew |
 | Sample rate | 44,100 Hz |
 | Metadata | CSV: paths, text/phonemes, `speaker_id` |
